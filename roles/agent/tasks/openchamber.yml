@@ -2,28 +2,15 @@
 # own devices over HTTPS (scripts/share.sh). "homelab password" sets the
 # password; until then the service does not start.
 - name: Install OpenChamber
-  ansible.builtin.include_role:
-    name: dev
-    tasks_from: npm-tool.yml
+  ansible.builtin.import_tasks: npm-tool.yml
   vars:
     npm_package: "@openchamber/web"
     npm_command: openchamber
-
-- name: Create folders
-  ansible.builtin.file:
-    path: "{{ agent_home }}/{{ item }}"
-    state: directory
-    owner: "{{ agent }}"
-    group: "{{ agent }}"
-    mode: "0755"
-  loop: [.config, .config/systemd, .config/systemd/user, .config/homelab]
 
 - name: Install the service
   ansible.builtin.template:
     src: openchamber.service
     dest: "{{ agent_home }}/.config/systemd/user/openchamber.service"
-    owner: "{{ agent }}"
-    group: "{{ agent }}"
     mode: "0644"
   notify: Restart OpenChamber
 
@@ -39,9 +26,6 @@
     enabled: true
     state: "{{ 'started' if openchamber_password.stat.exists else omit }}"
     daemon_reload: true
-  become: true
-  become_user: "{{ agent }}"
-  environment: "{{ agent_env }}"
   ignore_errors: "{{ ansible_check_mode }}"
 
 - name: Use the updated version
@@ -49,4 +33,4 @@
     msg: OpenChamber was updated, so it restarts.
   changed_when: true
   notify: Restart OpenChamber
-  when: npm_install is changed   # noqa no-handler - the update itself runs in another role
+  when: npm_install is changed   # noqa no-handler - npm-tool.yml serves other tools too

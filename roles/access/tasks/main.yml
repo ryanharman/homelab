@@ -10,27 +10,17 @@
     path: "{{ admin_home }}/.ssh/authorized_keys"
   register: admin_keys
 
-- name: Create the agent account's SSH folder
-  ansible.builtin.file:
-    path: "{{ agent_home }}/.ssh"
-    state: directory
-    owner: "{{ agent }}"
-    group: "{{ agent }}"
-    mode: "0700"
-
 - name: Let the same keys log in to the agent account
   ansible.builtin.copy:
     src: "{{ admin_home }}/.ssh/authorized_keys"
-    dest: "{{ agent_home }}/.ssh/authorized_keys"
+    dest: /etc/homelab/agent-ssh-keys
     remote_src: true
-    owner: "{{ agent }}"
-    group: "{{ agent }}"
-    mode: "0600"
+    mode: "0644"
   when: admin_keys.stat.exists
 
 - name: Remove keys from the agent account when you have none
   ansible.builtin.file:
-    path: "{{ agent_home }}/.ssh/authorized_keys"
+    path: /etc/homelab/agent-ssh-keys
     state: absent
   when: not admin_keys.stat.exists
 
@@ -51,12 +41,26 @@
         dest: /etc/ssh/sshd_config.d/10-homelab.conf
         mode: "0644"
       register: sshd_config
-      notify: Reload SSH
 
     - name: Test the complete SSH configuration
       ansible.builtin.shell: mkdir -p /run/sshd && sshd -t
       changed_when: false
-      when: sshd_config is changed   # noqa no-handler - must run before the reload
+
+    - name: Ask the running server whether it accepts passwords
+      ansible.builtin.command: "{{ playbook_dir }}/scripts/ssh-offers-passwords.sh"
+      register: offers_passwords
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    # At once, and also when an earlier run stopped before it got here. With
+    # socket activation SSH may not run yet; then there is nothing to reload.
+    - name: Reload SSH
+      ansible.builtin.command: systemctl try-reload-or-restart ssh.service   # noqa command-instead-of-module
+      changed_when: true
+      when: >-   # noqa no-handler
+        sshd_config is changed or
+        (offers_passwords.stdout in ['yes', 'no'] and offers_passwords.stdout != password_login)
   rescue:
     - name: Remove the broken SSH settings
       ansible.builtin.file:
@@ -66,10 +70,8 @@
       ansible.builtin.fail:
         msg: The SSH server rejected the new settings, so they were removed. SSH works as before.
 
-- name: Find the ports SSH listens on
-  ansible.builtin.shell: set -o pipefail; mkdir -p /run/sshd && sshd -T | awk '$1 == "port" {print $2}'
-  args:
-    executable: /bin/bash
+- name: Find the ports SSH uses
+  ansible.builtin.command: "{{ playbook_dir }}/scripts/ssh-ports.sh {{ ssh_connection_port | default('') }}"
   register: ssh_ports
   changed_when: false
   check_mode: false
@@ -80,9 +82,11 @@
     port: "{{ item }}"
     proto: tcp
     comment: SSH
-  loop: "{{ ssh_ports.stdout_lines | default(['22'], true) }}"
+  loop: "{{ ssh_ports.stdout_lines }}"
 
-- name: Allow everything from your own Tailscale devices
+# Tailscale lets its own traffic in anyway, before these rules. Limit it with
+# access rules in Tailscale, see README.
+- name: Allow everything from Tailscale
   community.general.ufw:
     rule: allow
     direction: in

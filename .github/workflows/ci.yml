@@ -1,9 +1,8 @@
 name: CI
 
+# Only when you start it yourself: gh workflow run CI
 on:
-  push:
-    branches: [main]
-  pull_request:
+  workflow_dispatch:
 
 # Read-only, no secrets. Never use a self-hosted runner: this repository is public.
 permissions:
@@ -61,4 +60,7 @@ jobs:
       - name: A second run changes nothing
         run: |
           homelab apply | tee /tmp/second.log
-          grep -q 'changed=0 .*failed=0' /tmp/second.log
+          # One summary for root's part, one for the agent account's part.
+          [ "$(grep -c 'changed=0 .*failed=0' /tmp/second.log)" = 2 ]
+      - name: An agent can't become root
+        run: tests/agent-attack.sh

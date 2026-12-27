@@ -1,5 +1,5 @@
 # Only what is shared by all projects. Tool versions belong in each project's
-# own mise.toml.
+# own mise.toml. The agent account's own part is in roles/agent.
 - name: Add package repositories
   ansible.builtin.deb822_repository:
     name: "{{ item.name }}"
@@ -34,12 +34,6 @@
     state: "{{ 'latest' if homelab_upgrade else 'present' }}"
     update_cache: "{{ repos is changed }}"
   ignore_errors: "{{ ansible_check_mode }}"   # a first dry run has no repositories yet
-
-- name: Install OpenCode
-  ansible.builtin.import_tasks: npm-tool.yml
-  vars:
-    npm_package: "@opencode/cli"
-    npm_command: opencode
 
 - name: Install system libraries for Chromium and Playwright
   ansible.builtin.apt:
@@ -85,6 +79,3 @@
     mode: "0644"
   notify: Load the Chromium profile
   when: not in_container
-
-- name: Set up the agent account's environment
-  ansible.builtin.import_tasks: environment.yml

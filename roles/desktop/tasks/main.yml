@@ -24,28 +24,31 @@
         no_extra_spaces: true
         mode: "0600"
 
-    - name: Create its key folder
+    - name: Create its home folder
       ansible.builtin.file:
-        path: "{{ grd_dir }}"
+        path: /var/lib/gnome-remote-desktop
         state: directory
         owner: gnome-remote-desktop
         group: gnome-remote-desktop
         mode: "0700"
 
+    # Inside that folder everything runs as the account that owns it, not as root.
     - name: Create its certificate
-      ansible.builtin.command:
-        cmd: >-
-          openssl req -new -x509 -newkey rsa:4096 -nodes -days 3650 -subj /CN=homelab
-          -out {{ grd_dir }}/tls.crt -keyout {{ grd_dir }}/tls.key
-        creates: "{{ grd_dir }}/tls.key"
+      become: true
+      become_user: gnome-remote-desktop
+      block:
+        - name: Create the certificate folder
+          ansible.builtin.file:
+            path: "{{ grd_dir }}"
+            state: directory
+            mode: "0700"
 
-    - name: Let the service read its certificate
-      ansible.builtin.file:
-        path: "{{ grd_dir }}/{{ item }}"
-        owner: gnome-remote-desktop
-        group: gnome-remote-desktop
-        mode: "0600"
-      loop: [tls.crt, tls.key]
+        - name: Create the certificate
+          ansible.builtin.shell:
+            cmd: >-
+              umask 077 && openssl req -new -x509 -newkey rsa:4096 -nodes -days 3650 -subj /CN=homelab
+              -out {{ grd_dir }}/tls.crt -keyout {{ grd_dir }}/tls.key
+            creates: "{{ grd_dir }}/tls.key"
 
     - name: Read the current remote login settings
       ansible.builtin.command: grdctl --system status

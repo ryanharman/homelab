@@ -1,15 +1,6 @@
 # The same variables in three places, because each kind of shell and service
 # reads a different one. Ubuntu's ~/.bashrc returns early when a command runs
 # without a terminal ("ssh server command"), so the block goes at its top.
-- name: Create the folder for service variables
-  ansible.builtin.file:
-    path: "{{ agent_home }}/{{ item }}"
-    state: directory
-    owner: "{{ agent }}"
-    group: "{{ agent }}"
-    mode: "0755"
-  loop: [.config, .config/environment.d]
-
 - name: Set variables for services
   ansible.builtin.copy:
     dest: "{{ agent_home }}/.config/environment.d/50-homelab.conf"
@@ -17,8 +8,6 @@
       PATH={{ agent_home }}/.local/bin:{{ agent_home }}/.local/share/mise/shims:/usr/local/bin:/usr/bin:/bin
       DOCKER_HOST=unix:///run/user/{{ agent_uid }}/docker.sock
       OPENCODE_DISABLE_AUTOUPDATE=1
-    owner: "{{ agent }}"
-    group: "{{ agent }}"
     mode: "0644"
   register: service_env
 
@@ -36,8 +25,6 @@
       export DOCKER_HOST="unix:///run/user/$(id -u)/docker.sock"
       export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
       export OPENCODE_DISABLE_AUTOUPDATE=1   # "homelab update" does it
-    owner: "{{ agent }}"
-    group: "{{ agent }}"
     mode: "0644"
   loop: [.bashrc, .zshenv]
 
@@ -47,15 +34,10 @@
     marker: "# {mark} homelab: mise"
     block: |
       eval "$(mise activate bash)"
-    owner: "{{ agent }}"
-    group: "{{ agent }}"
     mode: "0644"
 
-- name: Reload the agent account's service variables
+- name: Reload the service variables
   ansible.builtin.systemd_service:
     daemon_reload: true
     scope: user
-  become: true
-  become_user: "{{ agent }}"
-  environment: "{{ agent_env }}"
   when: service_env is changed   # noqa no-handler - OpenChamber starts after this

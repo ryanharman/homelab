@@ -18,14 +18,6 @@
     mode: "0750"
   loop: ["{{ admin_home }}", "{{ agent_home }}"]
 
-- name: Create the folder for project checkouts
-  ansible.builtin.file:
-    path: "{{ agent_home }}/repos"
-    state: directory
-    owner: "{{ agent }}"
-    group: "{{ agent }}"
-    mode: "0755"
-
 - name: Keep the agent account's services running without a login
   ansible.builtin.command: loginctl enable-linger {{ agent }}
   args:
@@ -43,7 +35,7 @@
     state: directory
     mode: "0700"
 
-- name: Record the setup for the homelab scripts
+- name: Record the setup for agent.yml and the homelab scripts   # everyone can read it
   ansible.builtin.copy:
     dest: /etc/homelab/state.json
     content: |
@@ -51,6 +43,8 @@
           'github_user': github_user, 'data_root': data_root, 'timezone': timezone,
           'services_enabled': services_enabled,
           'openchamber_port': openchamber_port if enable_openchamber else 0,
+          'enable_docker': enable_docker, 'enable_dev': enable_dev, 'enable_dotfiles': enable_dotfiles,
+          'dotfiles_repo': dotfiles_repo, 'dotfiles_links': dotfiles_links,
           'backup_repository': backup_repository, 'backup_keep': backup_keep,
           'backup_home_paths': backup_home_paths} | to_nice_json }}
     mode: "0644"

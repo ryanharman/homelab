@@ -1,0 +1,14 @@
+# Sets up the agent account's own home folder. scripts/apply.sh runs it as that
+# account, after site.yml. Whatever an agent did to its home folder, for example
+# a link to a system folder, this can't do more than the agent account itself.
+# Never move a task from here to site.yml: that runs as root.
+- name: Agent account
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  force_handlers: true
+  vars_files: [/etc/homelab/state.json]   # written by site.yml
+  vars:
+    homelab_upgrade: false
+  roles:
+    - { role: agent, tags: agent }

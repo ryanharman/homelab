@@ -9,7 +9,7 @@ usage() {
   cat <<'TEXT'
 homelab apply              make this machine match the settings
 homelab plan               show what apply would change, without changing it
-homelab update             get the latest setup and software, then apply
+homelab update             show new commits, ask, then update everything
 homelab check [--quick]    report what works and what still needs you
 
 homelab setup              walk through the manual steps (safe to repeat)
@@ -25,11 +25,24 @@ TEXT
 }
 
 playbook() {
-  local extra=()
-  [ -f "$dir/settings.local.yml" ] && extra=(-e "@$dir/settings.local.yml")
-  # Root runs the playbook, so sudo asks for your password only once.
-  (cd "$dir" && sudo env ANSIBLE_CONFIG="$dir/ansible.cfg" LC_ALL=C.UTF-8 \
-    ansible-playbook -i localhost, site.yml -e "admin_user=$admin" "${extra[@]}" "$@")
+  local connection=${SSH_CONNECTION:-}   # its last word is the port you are connected to
+  sudo "$scripts/apply.sh" "$admin" "${connection##* }" "$@"
+}
+
+# What is on GitHub runs here as root, so nothing new is used before you saw it.
+get_new_commits() {
+  local new answer
+  git -C "$dir" fetch --quiet
+  new=$(git -C "$dir" rev-parse '@{upstream}')
+  [ -n "$(git -C "$dir" rev-list "HEAD..$new")" ] || return 0
+  # cat -v shows control characters instead of obeying them.
+  echo "New commits, which will run as root on this machine:"
+  git -C "$dir" log --format='  %h  %an, %ar: %s' "HEAD..$new" | cat -v
+  git -C "$dir" diff --stat "HEAD...$new" | cat -v
+  echo "To read them first: git -C $dir diff HEAD...$new"
+  read -rp "Use these commits? [y/N] " answer
+  [[ $answer =~ ^[Yy] ]] || { echo "Nothing was changed."; exit 1; }
+  git -C "$dir" merge --quiet --ff-only "$new"
 }
 
 admin=${SUDO_USER:-$(id -un)}
@@ -44,8 +57,8 @@ case $command in
   apply) playbook "$@" ;;
   plan) playbook --check --diff "$@" ;;
   update)
-    git -C "$dir" pull --ff-only
-    playbook -e '{"homelab_upgrade": true}' "$@"
+    get_new_commits
+    exec "$dir/homelab" apply -e '{"homelab_upgrade": true}' "$@"   # the new version of this script
     ;;
   check) sudo "$scripts/check.sh" "$@" ;;
   setup) "$scripts/setup.sh" ;;

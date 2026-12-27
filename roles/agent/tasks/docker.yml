@@ -1,0 +1,12 @@
+# A Docker for project containers that runs without root rights.
+- name: Configure Docker
+  ansible.builtin.copy:
+    src: docker-daemon.json
+    dest: "{{ agent_home }}/.config/docker/daemon.json"
+    mode: "0644"
+  notify: Restart Docker
+
+- name: Install the Docker service
+  ansible.builtin.command:
+    cmd: dockerd-rootless-setuptool.sh install --force   # --force: the system Docker runs too
+    creates: "{{ agent_home }}/.config/systemd/user/docker.service"

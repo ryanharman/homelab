@@ -4,7 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$(readlink -f "$0")")/.."
 
-shellcheck bootstrap.sh homelab scripts/*.sh .githooks/pre-commit
+shellcheck bootstrap.sh homelab scripts/*.sh tests/*.sh .githooks/pre-commit
 yamllint --strict .
 ansible-lint --offline --strict
 for service in services/*/; do scripts/check-service.sh "$(basename "$service")"; done

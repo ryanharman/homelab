@@ -1,4 +1,4 @@
-# Installs or updates one npm package in the agent account's ~/.local.
+# Installs or updates one npm package in ~/.local.
 # Needs npm_package and npm_command.
 - name: "Look for {{ npm_command }}"
   ansible.builtin.stat:
@@ -21,8 +21,6 @@
       exit 1
     fi
     [ "$before" = "$after" ] || echo "updated: $before to $after"
-  become: true
-  become_user: "{{ agent }}"
   register: npm_install
   changed_when: "'updated:' in npm_install.stdout"
   when: homelab_upgrade or not npm_tool.stat.exists

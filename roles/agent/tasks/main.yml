@@ -1,0 +1,34 @@
+- name: Check that this runs as the agent account
+  ansible.builtin.assert:
+    that: lookup('pipe', 'id -un') == agent
+    fail_msg: Run this with "homelab apply", not directly.
+
+- name: Create folders
+  ansible.builtin.file:
+    path: "{{ agent_home }}/{{ item }}"
+    state: directory
+    mode: "0755"
+  loop: [repos, .config/docker, .config/environment.d, .config/homelab, .config/systemd/user]
+
+- name: Set up rootless Docker
+  ansible.builtin.import_tasks: docker.yml
+  when: enable_docker
+
+- name: Install OpenCode
+  ansible.builtin.import_tasks: npm-tool.yml
+  vars:
+    npm_package: "@opencode/cli"
+    npm_command: opencode
+  when: enable_dev
+
+- name: Set up the environment
+  ansible.builtin.import_tasks: environment.yml
+  when: enable_dev
+
+- name: Set up OpenChamber
+  ansible.builtin.import_tasks: openchamber.yml
+  when: openchamber_port > 0
+
+- name: Set up the dotfiles
+  ansible.builtin.import_tasks: dotfiles.yml
+  when: enable_dotfiles

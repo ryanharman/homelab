@@ -1,8 +1,12 @@
-# Sets up this machine. Run it with "homelab apply", not directly.
+# Sets up this machine, as root. Run it with "homelab apply", not directly.
+# Never create, write or change anything inside the agent account's home folder
+# here: an agent can put a link there, and root would follow it. Such tasks
+# belong in agent.yml, which runs as the agent account.
 - name: Homelab
   hosts: localhost
   connection: local
   gather_facts: true
+  force_handlers: true   # a failed run must not lose a pending restart
   vars_files: [settings.yml]
   vars:
     homelab_upgrade: false   # true for "homelab update" and the first run
@@ -11,10 +15,6 @@
     agent_home: "{{ ansible_facts.getent_passwd[agent][4] | default('/home/' ~ agent) }}"
     agent_uid: "{{ ansible_facts.getent_passwd[agent][1] | default('') }}"
     admin_home: "{{ ansible_facts.getent_passwd[admin_user][4] }}"
-    # Lets tasks that run as the agent account reach its systemd services.
-    agent_env:
-      XDG_RUNTIME_DIR: "/run/user/{{ agent_uid }}"
-      DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ agent_uid }}/bus"
   module_defaults:
     ansible.builtin.apt:
       lock_timeout: 600   # a fresh Ubuntu is often still updating itself
@@ -33,6 +33,12 @@
         fail_msg: Needs Ubuntu 24.04 or 26.04 on x86-64 or arm64, run by your own user with sudo.
       tags: always
 
+    - name: Check the settings
+      ansible.builtin.assert:
+        that: ssh_password_login in ['auto', 'on', true]   # YAML reads a plain on as true
+        fail_msg: "ssh_password_login must be auto or on. auto turns passwords off once your key works."
+      tags: always
+
     - name: Look up the accounts
       ansible.builtin.getent:
         database: passwd
@@ -45,9 +51,7 @@
     - { role: tailscale, when: enable_tailscale, tags: tailscale }
     - { role: docker, when: enable_docker, tags: docker }
     - { role: dev, when: enable_dev, tags: dev }
-    - { role: openchamber, when: enable_openchamber, tags: openchamber }
     - { role: desktop, when: enable_desktop, tags: desktop }
-    - { role: dotfiles, when: enable_dotfiles, tags: dotfiles }
     - { role: services, when: enable_docker, tags: services }
     - { role: backup, tags: backup }
 

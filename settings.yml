@@ -19,12 +19,12 @@ enable_dotfiles: false    # link your dotfiles into the agent account
 
 # --- System -----------------------------------------------------------------
 timezone: ""              # "" keeps what the Ubuntu installer set, or e.g. Etc/UTC
-auto_reboot: false        # true restarts at 04:00 when a security update needs it
+auto_reboot: false        # true restarts at 04:00 when an update needs it; not with an encrypted disk
 extra_packages: []        # more Ubuntu packages, for example what a project needs
 swap_file_gb: 4           # created only if the machine has no swap on disk
 
 # --- SSH --------------------------------------------------------------------
-github_user: ryanharman   # "homelab keys" offers this user's public keys
+github_user: ""           # "homelab keys" offers this user's public keys; "" asks for a name
 # auto: passwords work until you have logged in once with a key that is still
 #       installed, then they are turned off
 # on:   passwords always work
