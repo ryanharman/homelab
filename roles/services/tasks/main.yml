@@ -1,9 +1,17 @@
 # Runs the services named in services_enabled and stops the others.
 # Each services/<name>/compose.yaml describes itself in its x-homelab section.
-- name: Read the service folders
+- name: Find the service folders
+  ansible.builtin.find:
+    paths: "{{ playbook_dir }}/services"
+    patterns: compose.yaml
+    recurse: true
+    depth: 2
+  register: compose_files
+
+- name: Read what they say about themselves
   ansible.builtin.set_fact:
     services: "{{ services | default({}) | combine({item | dirname | basename: lookup('file', item) | from_yaml}) }}"
-  loop: "{{ query('fileglob', playbook_dir ~ '/services/*/compose.yaml') | sort }}"
+  loop: "{{ compose_files.files | map(attribute='path') | sort }}"
   loop_control:
     label: "{{ item | dirname | basename }}"
 
