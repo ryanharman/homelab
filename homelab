@@ -45,7 +45,7 @@ case $command in
   plan) playbook --check --diff "$@" ;;
   update)
     git -C "$dir" pull --ff-only
-    playbook -e homelab_upgrade=true "$@"
+    playbook -e '{"homelab_upgrade": true}' "$@"
     ;;
   check) sudo "$scripts/check.sh" "$@" ;;
   setup) "$scripts/setup.sh" ;;

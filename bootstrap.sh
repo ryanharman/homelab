@@ -64,7 +64,7 @@ main() {
     git clone "$repo" "$dir"
   fi
 
-  "$dir/homelab" apply -e homelab_upgrade=true
+  "$dir/homelab" apply -e '{"homelab_upgrade": true}'
 
   # With "curl | bash" the input is this script, so ask on the terminal itself.
   if [ "${HOMELAB_UNATTENDED:-}" != 1 ] && { : </dev/tty; } 2>/dev/null; then
