@@ -27,9 +27,10 @@ read_password() {
 
 keys() {
   title "SSH keys"
-  local user file=$HOME/.ssh/authorized_keys new
+  local user file=$HOME/.ssh/authorized_keys new key added
   user=$(state github_user)
-  new=$(curl -fsSL "https://github.com/$user.keys")
+  added=$(curl -fsSL "https://api.github.com/users/$user/keys")
+  new=$(jq -r '.[].key' <<<"$added")
   ssh-keygen -lf - <<<"$new" >/dev/null || { echo "GitHub has no usable keys for $user."; return; }
   install -d -m 700 "$HOME/.ssh"
   touch "$file"
@@ -41,9 +42,12 @@ keys() {
   fi
   echo "Public keys of GitHub user $user that can't log in here yet:"
   while read -r key; do
-    printf '  %s\n    %s\n' "$(ssh-keygen -lf - <<<"$key")" "$key"
+    printf '  added to GitHub on %s: %s\n    %s\n' \
+      "$(jq -r --arg key "$key" '.[] | select(.key == $key) | .created_at // "an unknown date" | .[:10]' <<<"$added")" \
+      "$(ssh-keygen -lf - <<<"$key" | awk '{print $2}')" "$key"
   done <<<"$new"
-  echo "Whoever has the matching private key gets full access to this machine."
+  echo "Whoever has a matching private key gets full access to this machine."
+  echo "If you don't recognise one, answer no and remove it at https://github.com/settings/keys"
   if ask "Allow these keys to log in?"; then
     [ ! -s "$file" ] || [ -z "$(tail -c1 "$file")" ] || echo >>"$file"
     printf '%s\n' "$new" >>"$file"

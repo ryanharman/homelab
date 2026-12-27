@@ -8,9 +8,9 @@
     homelab_upgrade: false   # true for "homelab update" and the first run
     in_container: "{{ ansible_facts.virtualization_type in ['lxc', 'container', 'docker', 'podman'] }}"
     agent: "{{ agent_user }}"
-    agent_home: "{{ getent_passwd[agent][4] | default('/home/' ~ agent) }}"
-    agent_uid: "{{ getent_passwd[agent][1] | default('') }}"
-    admin_home: "{{ getent_passwd[admin_user][4] }}"
+    agent_home: "{{ ansible_facts.getent_passwd[agent][4] | default('/home/' ~ agent) }}"
+    agent_uid: "{{ ansible_facts.getent_passwd[agent][1] | default('') }}"
+    admin_home: "{{ ansible_facts.getent_passwd[admin_user][4] }}"
     # Lets tasks that run as the agent account reach its systemd services.
     agent_env:
       XDG_RUNTIME_DIR: "/run/user/{{ agent_uid }}"
