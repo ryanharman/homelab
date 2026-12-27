@@ -1,0 +1,3 @@
+{% for line in example.splitlines() %}
+{{ line | regex_replace('=generate$', '=' ~ lookup('password', '/dev/null', length=32, chars=['ascii_letters', 'digits'])) }}
+{% endfor %}

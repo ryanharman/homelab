@@ -5,7 +5,7 @@
 
 - name: "{{ service }}: create its settings and secrets"
   ansible.builtin.template:
-    src: settings.env
+    src: settings.j2
     dest: "/etc/homelab/secrets/{{ service }}.env"
     mode: "0600"
     force: false       # never overwrite what you typed

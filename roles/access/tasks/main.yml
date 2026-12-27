@@ -28,6 +28,12 @@
     mode: "0600"
   when: admin_keys.stat.exists
 
+- name: Remove keys from the agent account when you have none
+  ansible.builtin.file:
+    path: "{{ agent_home }}/.ssh/authorized_keys"
+    state: absent
+  when: not admin_keys.stat.exists
+
 - name: Check whether you have logged in with an installed key
   ansible.builtin.command: "{{ playbook_dir }}/scripts/ssh-key-proven.sh {{ admin_user }}"
   register: key_proven
