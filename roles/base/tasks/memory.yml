@@ -16,24 +16,32 @@
     mode: "0644"
   notify: Start zram
 
-- name: Look for swap on disk
-  ansible.builtin.command: grep -Eq '^[^#].*\sswap\s' /etc/fstab
-  register: disk_swap
+- name: Look for swap on disk that isn't ours
+  ansible.builtin.command: awk '$1 !~ /^#/ && $1 != "/swapfile" && $3 == "swap" {found = 1} END {exit !found}' /etc/fstab
+  register: other_swap
   changed_when: false
   failed_when: false
   check_mode: false
 
+# Each step looks at the real state, so a run that was interrupted gets repaired.
 - name: Create a swap file
-  when: disk_swap.rc != 0 and swap_file_gb > 0
+  when: other_swap.rc != 0 and swap_file_gb > 0
   block:
-    - name: Reserve space for the swap file
+    - name: Create the swap file and use it now
       ansible.builtin.shell: |
-        set -e
+        set -eu
         umask 077
-        fallocate -l {{ swap_file_gb }}G /swapfile
-        mkswap /swapfile
-      args:
-        creates: /swapfile
+        if grep -q '^/swapfile ' /proc/swaps; then exit 0; fi
+        if [ "$(blkid -p -s TYPE -o value /swapfile)" != swap ]; then
+          rm -f /swapfile /swapfile.new
+          fallocate -l {{ swap_file_gb }}G /swapfile.new
+          mkswap /swapfile.new
+          mv /swapfile.new /swapfile
+        fi
+        swapon /swapfile
+        echo changed
+      register: swap_file
+      changed_when: "'changed' in swap_file.stdout"
 
     - name: Use the swap file at every start
       ansible.posix.mount:
@@ -42,10 +50,6 @@
         fstype: swap
         opts: sw
         state: present
-
-    - name: Use the swap file now
-      ansible.builtin.command: swapon /swapfile
-      changed_when: true
 
 - name: Turn off systemd-oomd
   ansible.builtin.systemd_service:
