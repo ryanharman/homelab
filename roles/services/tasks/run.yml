@@ -1,0 +1,43 @@
+- name: "{{ service }}: create its data folder"   # noqa risky-file-permissions
+  ansible.builtin.file:
+    path: "{{ data_root }}/{{ service }}"
+    state: directory   # no mode: containers may set their own
+
+- name: "{{ service }}: create its settings and secrets"
+  ansible.builtin.template:
+    src: settings.env
+    dest: "/etc/homelab/secrets/{{ service }}.env"
+    mode: "0600"
+    force: false       # never overwrite what you typed
+  diff: false
+  vars:
+    example: "{{ lookup('file', playbook_dir ~ '/services/' ~ service ~ '/settings.example.env') }}"
+
+- name: "{{ service }}: look for settings only you can fill in"
+  ansible.builtin.command: grep -c '=change-me$' /etc/homelab/secrets/{{ service }}.env
+  register: missing
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: "{{ service }}: explain what is missing"
+  ansible.builtin.debug:
+    msg: "{{ service }} is not started yet. Run: homelab edit {{ service }}"
+  when: missing.rc == 0
+
+- name: "{{ service }}: start"
+  when: missing.rc == 1
+  block:
+    - name: "{{ service }}: check that it is not open to the network"
+      ansible.builtin.command: "{{ playbook_dir }}/scripts/check-service.sh {{ service }} /etc/homelab/secrets/{{ service }}.env"
+      changed_when: false
+      check_mode: false
+
+    - name: "{{ service }}: start its containers"
+      community.docker.docker_compose_v2:
+        project_src: "{{ playbook_dir }}/services/{{ service }}"
+        project_name: "{{ service }}"
+        env_files: ["/etc/homelab/secrets/{{ service }}.env"]
+        remove_orphans: true
+      environment:
+        DATA: "{{ data_root }}/{{ service }}"

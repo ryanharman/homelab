@@ -1,0 +1,24 @@
+x-homelab:
+  backup: [etc-pihole]
+  share:
+    - { https: 8443, port: 8053 }
+  # DNS has to be reachable by other devices, so it is not on loopback.
+  # Docker's published ports are not filtered by the firewall.
+  lan_ports: [53/tcp, 53/udp]
+
+services:
+  pihole:
+    image: pihole/pihole:2026.12.0@sha256:dfc42061ef48df869b8ac128ff7a5d4af021d113419ac1458995f100f870d026
+    restart: unless-stopped
+    ports:
+      # One address, because Ubuntu's own DNS service already uses port 53 on
+      # 127.0.0.53. That service can stay as it is.
+      - ${LISTEN_IP}:53:53/tcp
+      - ${LISTEN_IP}:53:53/udp
+      - 127.0.0.1:8053:80/tcp
+    environment:
+      FTLCONF_webserver_api_password: ${WEB_PASSWORD}
+      FTLCONF_dns_listeningMode: all
+      FTLCONF_dns_upstreams: ${UPSTREAM_DNS}
+    volumes:
+      - ${DATA}/etc-pihole:/etc/pihole

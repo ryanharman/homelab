@@ -1,0 +1,54 @@
+# Signing in is a manual step: "homelab setup" shows the link.
+# Don't install Mullvad next to this: the two fight over routes and DNS.
+- name: Add the Tailscale repository
+  ansible.builtin.deb822_repository:
+    name: tailscale
+    uris: https://pkgs.tailscale.com/stable/ubuntu
+    suites: "{{ ansible_facts.distribution_release }}"
+    components: main
+    signed_by: "https://pkgs.tailscale.com/stable/ubuntu/{{ ansible_facts.distribution_release }}.noarmor.gpg"
+  register: repo
+
+- name: Install Tailscale
+  ansible.builtin.apt:
+    name: tailscale
+    state: "{{ 'latest' if homelab_upgrade else 'present' }}"
+    update_cache: "{{ repo is changed }}"
+  ignore_errors: "{{ ansible_check_mode }}"   # a first dry run has no repository yet
+
+- name: Create the folder for Tailscale service settings
+  ansible.builtin.file:
+    path: /etc/systemd/system/tailscaled.service.d
+    state: directory
+    mode: "0755"
+
+- name: Protect Tailscale when memory runs out
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/tailscaled.service.d/homelab.conf
+    content: |
+      [Service]
+      OOMScoreAdjust=-900
+    mode: "0644"
+  notify: Restart Tailscale
+
+- name: Start Tailscale
+  ansible.builtin.systemd_service:
+    name: tailscaled
+    enabled: true
+    state: started
+  ignore_errors: "{{ ansible_check_mode }}"
+
+- name: See who may manage Tailscale without sudo
+  ansible.builtin.shell: set -o pipefail; tailscale debug prefs | jq -r .OperatorUser
+  args:
+    executable: /bin/bash
+  register: operator
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+# Your account, never the agent account: an operator can share any port.
+- name: Let your account manage Tailscale without sudo
+  ansible.builtin.command: tailscale set --operator={{ admin_user }}
+  when: operator.stdout != admin_user
+  changed_when: true

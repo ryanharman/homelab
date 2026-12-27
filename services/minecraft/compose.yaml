@@ -1,0 +1,23 @@
+x-homelab:
+  backup: [data]
+  share:
+    - { tcp: 25565, port: 25565 }
+
+services:
+  minecraft:
+    image: itzg/minecraft-server:2026.12.1-java25@sha256:d71916ce6996a920963e385a9b48fb1888a96ca1c430e9a2290404f094d234c1
+    restart: unless-stopped
+    stdin_open: true
+    tty: true
+    ports:
+      - 127.0.0.1:25565:25565
+    environment:
+      EULA: ${EULA}
+      WHITELIST: ${WHITELIST}
+      ENFORCE_WHITELIST: "TRUE"
+      OPS: ${OPS}
+      MEMORY: ${MEMORY}
+      DIFFICULTY: ${DIFFICULTY}
+      SPAWN_PROTECTION: "0"
+    volumes:
+      - ${DATA}/data:/data

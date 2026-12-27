@@ -1,0 +1,41 @@
+# Links the chosen dotfiles into the agent account. Existing files stay.
+- name: Clone the dotfiles   # noqa latest[git] - your own repository
+  ansible.builtin.git:
+    repo: "{{ dotfiles_repo }}"
+    dest: "{{ agent_home }}/repos/dotfiles"
+    version: HEAD
+    update: "{{ homelab_upgrade }}"
+  become: true
+  become_user: "{{ agent }}"
+
+- name: Create the folders the links go in
+  ansible.builtin.file:
+    path: "{{ (agent_home ~ '/' ~ item.value) | dirname }}"
+    state: directory
+    mode: "0755"
+  become: true
+  become_user: "{{ agent }}"
+  loop: "{{ dotfiles_links | dict2items }}"
+
+- name: Link the dotfiles
+  ansible.builtin.file:
+    src: "{{ agent_home }}/repos/dotfiles/{{ item.key }}"
+    dest: "{{ agent_home }}/{{ item.value }}"
+    state: link
+  become: true
+  become_user: "{{ agent }}"
+  loop: "{{ dotfiles_links | dict2items }}"
+
+- name: Look for an SSH config that Linux can't read
+  ansible.builtin.command: grep -iq '^\s*UseKeychain' {{ agent_home }}/repos/dotfiles/ssh-config
+  register: keychain
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Explain what the SSH config needs
+  ansible.builtin.debug:
+    msg: >-
+      ssh-config in your dotfiles uses UseKeychain, which only macOS knows, so SSH would
+      stop working here. Add "IgnoreUnknown UseKeychain" as its first line before linking it.
+  when: keychain.rc == 0

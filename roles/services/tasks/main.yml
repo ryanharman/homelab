@@ -1,0 +1,53 @@
+# Runs the services named in services_enabled and stops the others.
+# Each services/<name>/compose.yaml describes itself in its x-homelab section.
+- name: Read the service folders
+  ansible.builtin.set_fact:
+    services: "{{ services | default({}) | combine({item | dirname | basename: lookup('file', item) | from_yaml}) }}"
+  loop: "{{ query('fileglob', playbook_dir ~ '/services/*/compose.yaml') | sort }}"
+  loop_control:
+    label: "{{ item | dirname | basename }}"
+
+- name: Check the names in services_enabled
+  ansible.builtin.assert:
+    that: services_enabled | difference(services.keys() | list) | length == 0
+    fail_msg: "No such folder in services/: {{ services_enabled | difference(services.keys() | list) | join(', ') }}"
+
+- name: Record the services for the homelab scripts
+  ansible.builtin.copy:
+    dest: /etc/homelab/services.json
+    content: |
+      {% set out = {} %}
+      {% for name, compose in services.items() %}
+      {%   set _ = out.update({name: compose['x-homelab'] | combine({'enabled': name in services_enabled})}) %}
+      {% endfor %}
+      {{ out | to_nice_json }}
+    mode: "0644"
+
+- name: Create the root-only data folder
+  ansible.builtin.file:
+    path: "{{ data_root }}"
+    state: directory
+    mode: "0700"
+
+- name: Run the enabled services
+  ansible.builtin.include_tasks: run.yml
+  loop: "{{ services_enabled }}"
+  loop_control:
+    loop_var: service
+
+- name: List running services
+  ansible.builtin.command: docker compose ls --all --quiet
+  register: running
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Stop the other services, keeping their data
+  community.docker.docker_compose_v2:
+    project_src: "{{ playbook_dir }}/services/{{ item }}"
+    project_name: "{{ item }}"
+    env_files: ["/etc/homelab/secrets/{{ item }}.env"]
+    state: absent
+  environment:
+    DATA: "{{ data_root }}/{{ item }}"
+  loop: "{{ services.keys() | difference(services_enabled) | intersect(running.stdout_lines | default([])) }}"

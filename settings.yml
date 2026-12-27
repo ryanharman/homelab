@@ -1,0 +1,62 @@
+# Defaults for every machine. Don't edit this file for one PC: put only the
+# lines you want to change in settings.local.yml, which git ignores.
+
+# --- Accounts ---------------------------------------------------------------
+# Your own account (the one that ran bootstrap.sh) keeps sudo and manages the
+# server. A second account without sudo runs OpenChamber and the coding agents,
+# so an agent can't read service secrets or change the system.
+# Set to "" to use your own account for everything.
+agent_user: agent
+
+# --- What to install (true or false) ----------------------------------------
+enable_base: true         # updates, common tools, memory, no sleep
+enable_access: true       # SSH and firewall
+enable_tailscale: true    # private network to reach the server from anywhere
+enable_docker: true       # system Docker for services, rootless Docker for agents
+enable_dev: true          # gh, mise, Claude Code, OpenCode, browser libraries
+enable_openchamber: true  # OpenChamber as a service
+enable_desktop: true      # remote desktop, only if GNOME is installed
+enable_dotfiles: false    # link your dotfiles into the agent account
+
+# --- System -----------------------------------------------------------------
+timezone: ""              # "" keeps what the Ubuntu installer set, or e.g. Etc/UTC
+auto_reboot: false        # true restarts at 04:00 when a security update needs it
+swap_file_gb: 4           # created only if the machine has no swap on disk
+
+# --- SSH --------------------------------------------------------------------
+github_user: ryanharman   # "homelab keys" offers this user's public keys
+# auto: passwords work until you have logged in once with a key that is still
+#       installed, then they are turned off
+# on:   passwords always work
+ssh_password_login: auto
+
+# --- Developer tools --------------------------------------------------------
+claude_code_channel: stable   # stable (about a week behind) or latest
+openchamber_port: 3000        # loopback only; Tailscale shares it on HTTPS port 443
+
+# --- Dotfiles ---------------------------------------------------------------
+dotfiles_repo: https://github.com/ryanharman/dotfiles.git
+# Paths in that repository, and where to link them in the home folder.
+# An existing file is never replaced.
+dotfiles_links:
+  nvim: .config/nvim
+
+# --- Home services ----------------------------------------------------------
+# Folder names from services/. Removing a name stops the service, keeps its data.
+services_enabled: []
+data_root: /srv/homelab   # each service keeps its data in its own folder here
+
+# --- Backups ----------------------------------------------------------------
+# Off until this is set. A folder on another disk, or S3-style storage:
+#   /mnt/backup/homelab
+#   s3:https://s3.example.com/bucket-name
+backup_repository: ""
+backup_time: "03:30"
+backup_keep: --keep-daily 7 --keep-weekly 5 --keep-monthly 12
+# In the agent account's home folder. Services list their own data.
+backup_home_paths:
+  - repos
+  - .config
+  - .claude
+  - .claude.json
+  - .local/share/opencode

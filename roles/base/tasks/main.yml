@@ -1,0 +1,106 @@
+- name: Refresh the package list
+  ansible.builtin.apt:
+    update_cache: true
+    cache_valid_time: 3600
+  changed_when: false
+
+- name: Install all updates
+  ansible.builtin.apt:
+    upgrade: dist
+  when: homelab_upgrade
+
+- name: Install common tools
+  ansible.builtin.apt:
+    name:
+      - acl
+      - btop
+      - build-essential
+      - ca-certificates
+      - curl
+      - dnsutils
+      - fd-find
+      - file
+      - fzf
+      - git
+      - git-lfs
+      - gnupg
+      - htop
+      - jq
+      - libssl-dev
+      - lsof
+      - ncdu
+      - neovim
+      - pkg-config
+      - python3-debian
+      - python3-venv
+      - ripgrep
+      - rsync
+      - sqlite3
+      - strace
+      - tmux
+      - tree
+      - unattended-upgrades
+      - unzip
+      - zip
+
+- name: Set the timezone
+  community.general.timezone:
+    name: "{{ timezone }}"
+  when: timezone | length > 0
+
+- name: Install security updates every day
+  ansible.builtin.copy:
+    dest: /etc/apt/apt.conf.d/52homelab
+    content: |
+      APT::Periodic::Update-Package-Lists "1";
+      APT::Periodic::Unattended-Upgrade "1";
+      Unattended-Upgrade::Automatic-Reboot "{{ auto_reboot | lower }}";
+      Unattended-Upgrade::Automatic-Reboot-Time "04:00";
+    mode: "0644"
+
+- name: Never sleep or suspend
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    masked: true
+  loop: [sleep.target, suspend.target, hibernate.target, hybrid-sleep.target]
+
+- name: Create folders for systemd settings
+  ansible.builtin.file:
+    path: "/etc/systemd/{{ item }}.conf.d"
+    state: directory
+    mode: "0755"
+  loop: [logind, journald]
+
+- name: Keep running when a laptop lid closes
+  ansible.builtin.copy:
+    dest: /etc/systemd/logind.conf.d/homelab.conf
+    content: |
+      [Login]
+      HandleLidSwitch=ignore
+      HandleLidSwitchExternalPower=ignore
+    mode: "0644"
+
+- name: Limit the system log to 1 GB
+  ansible.builtin.copy:
+    dest: /etc/systemd/journald.conf.d/homelab.conf
+    content: |
+      [Journal]
+      SystemMaxUse=1G
+    mode: "0644"
+
+# Dev servers and agents watch many files.
+- name: Set kernel limits
+  ansible.builtin.copy:
+    dest: /etc/sysctl.d/90-homelab.conf
+    content: |
+      fs.inotify.max_user_instances = 1024
+      fs.inotify.max_user_watches = 1048576
+      # Compressed memory (zram) is fast, so use it early.
+      vm.swappiness = 100
+      vm.page-cluster = 0
+    mode: "0644"
+  notify: Load kernel limits
+
+- name: Set up swap and out-of-memory handling
+  ansible.builtin.import_tasks: memory.yml
+  when: not in_container

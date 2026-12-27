@@ -1,0 +1,28 @@
+# Installs or updates one npm package in the agent account's ~/.local.
+# Needs npm_package and npm_command.
+- name: "Look for {{ npm_command }}"
+  ansible.builtin.stat:
+    path: "{{ agent_home }}/.local/bin/{{ npm_command }}"
+  register: npm_tool
+
+- name: "Install or update {{ npm_command }}"
+  ansible.builtin.shell: |
+    set -eu
+    dir="$HOME/.local/lib/node_modules/{{ npm_package }}"
+    before=$(jq -r .version "$dir/package.json" 2>/dev/null || true)
+    npm install --global --prefix "$HOME/.local" --no-audit --no-fund --loglevel=error {{ npm_package }}@latest
+    after=$(jq -r .version "$dir/package.json")
+    # Never leave a build behind that does not start on this processor.
+    if ! timeout 120 "$HOME/.local/bin/{{ npm_command }}" --version >/dev/null; then
+      if [ -n "$before" ]; then
+        npm install --global --prefix "$HOME/.local" --no-audit --no-fund --loglevel=error "{{ npm_package }}@$before"
+      fi
+      echo "{{ npm_command }} $after does not start here; kept ${before:-nothing}" >&2
+      exit 1
+    fi
+    [ "$before" = "$after" ] || echo "updated: $before to $after"
+  become: true
+  become_user: "{{ agent }}"
+  register: npm_install
+  changed_when: "'updated:' in npm_install.stdout"
+  when: homelab_upgrade or not npm_tool.stat.exists

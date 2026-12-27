@@ -1,0 +1,64 @@
+- name: Create the agent account, without sudo or Docker rights
+  ansible.builtin.user:
+    name: "{{ agent }}"
+    shell: /bin/bash
+    password: "*"          # no password login; SSH keys work
+    update_password: on_create
+    groups: []
+    append: false
+  when: agent != admin_user
+
+- name: Look up the accounts again
+  ansible.builtin.getent:
+    database: passwd
+
+- name: Keep home folders private
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0750"
+  loop: "{{ [admin_home, agent_home] | unique }}"
+
+- name: Create the folder for project checkouts
+  ansible.builtin.file:
+    path: "{{ agent_home }}/repos"
+    state: directory
+    owner: "{{ agent }}"
+    group: "{{ agent }}"
+    mode: "0755"
+
+- name: Keep the agent account's services running without a login
+  ansible.builtin.command: loginctl enable-linger {{ agent }}
+  args:
+    creates: /var/lib/systemd/linger/{{ agent }}
+
+- name: Create the settings folder
+  ansible.builtin.file:
+    path: /etc/homelab
+    state: directory
+    mode: "0755"
+
+- name: Create the root-only folder for secrets
+  ansible.builtin.file:
+    path: /etc/homelab/secrets
+    state: directory
+    mode: "0700"
+
+- name: Record the setup for the homelab scripts
+  ansible.builtin.copy:
+    dest: /etc/homelab/state.json
+    content: |
+      {{ {'admin': admin_user, 'agent': agent, 'agent_home': agent_home, 'agent_uid': agent_uid | int,
+          'github_user': github_user, 'data_root': data_root, 'timezone': timezone,
+          'services_enabled': services_enabled,
+          'openchamber_port': openchamber_port if enable_openchamber else 0,
+          'backup_repository': backup_repository, 'backup_keep': backup_keep,
+          'backup_home_paths': backup_home_paths} | to_nice_json }}
+    mode: "0644"
+
+- name: Install the homelab command
+  ansible.builtin.file:
+    src: "{{ playbook_dir }}/homelab"
+    dest: /usr/local/bin/homelab
+    state: link
+    force: "{{ ansible_check_mode }}"

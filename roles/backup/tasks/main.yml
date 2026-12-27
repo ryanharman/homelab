@@ -1,0 +1,24 @@
+# Daily encrypted backup with restic, off until backup_repository is set.
+# "homelab backup setup" connects it; scripts/backup.sh does the work.
+- name: Install restic
+  ansible.builtin.apt:
+    name: restic
+  when: backup_repository | length > 0
+
+- name: Install the backup service and timer
+  ansible.builtin.template:
+    src: "{{ item }}"
+    dest: "/etc/systemd/system/{{ item }}"
+    mode: "0644"
+  loop: [homelab-backup.service, homelab-backup.timer]
+  notify: Reload systemd
+
+- name: Load new services now
+  ansible.builtin.meta: flush_handlers
+
+- name: Turn the daily backup on or off
+  ansible.builtin.systemd_service:
+    name: homelab-backup.timer
+    enabled: "{{ backup_repository | length > 0 }}"
+    state: "{{ 'started' if backup_repository | length > 0 else 'stopped' }}"
+  ignore_errors: "{{ ansible_check_mode }}"

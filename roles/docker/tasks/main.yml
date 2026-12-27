@@ -1,0 +1,75 @@
+# Two separate Dockers:
+# - the system one runs home services and only root can use it
+# - a rootless one runs inside the agent account for project containers
+- name: Remove Ubuntu's own Docker packages, which conflict
+  ansible.builtin.apt:
+    name: [docker.io, docker-compose, docker-compose-v2, docker-buildx, podman-docker, containerd, runc]
+    state: absent
+
+- name: Add the Docker repository
+  ansible.builtin.deb822_repository:
+    name: docker
+    uris: https://download.docker.com/linux/ubuntu
+    suites: "{{ ansible_facts.distribution_release }}"
+    components: stable
+    signed_by: https://download.docker.com/linux/ubuntu/gpg
+  register: repo
+
+- name: Create the Docker settings folders
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: "{{ item.owner }}"
+    mode: "0755"
+  loop:
+    - { path: /etc/docker, owner: root }
+    - { path: "{{ agent_home }}/.config", owner: "{{ agent }}" }
+    - { path: "{{ agent_home }}/.config/docker", owner: "{{ agent }}" }
+
+- name: Configure the system Docker
+  ansible.builtin.template:
+    src: daemon.json
+    dest: /etc/docker/daemon.json
+    mode: "0644"
+  notify: Restart Docker
+
+- name: Configure the agent account's Docker
+  ansible.builtin.template:
+    src: daemon.json
+    dest: "{{ agent_home }}/.config/docker/daemon.json"
+    owner: "{{ agent }}"
+    group: "{{ agent }}"
+    mode: "0644"
+  notify: Restart the agent account's Docker
+
+- name: Install Docker
+  ansible.builtin.apt:
+    name:
+      - containerd.io
+      - dbus-user-session
+      - docker-buildx-plugin
+      - docker-ce
+      - docker-ce-cli
+      - docker-ce-rootless-extras
+      - docker-compose-plugin
+      - slirp4netns
+      - uidmap
+    state: "{{ 'latest' if homelab_upgrade else 'present' }}"
+    update_cache: "{{ repo is changed }}"
+  ignore_errors: "{{ ansible_check_mode }}"   # a first dry run has no repository yet
+
+- name: Start Docker
+  ansible.builtin.systemd_service:
+    name: docker
+    enabled: true
+    state: started
+  ignore_errors: "{{ ansible_check_mode }}"
+
+- name: Set up rootless Docker in the agent account
+  ansible.builtin.command:
+    cmd: dockerd-rootless-setuptool.sh install --force   # --force: the system Docker runs too
+    creates: "{{ agent_home }}/.config/systemd/user/docker.service"
+  become: true
+  become_user: "{{ agent }}"
+  environment: "{{ agent_env }}"

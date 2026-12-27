@@ -1,0 +1,90 @@
+# Only what is shared by all projects. Tool versions belong in each project's
+# own mise.toml.
+- name: Add package repositories
+  ansible.builtin.deb822_repository:
+    name: "{{ item.name }}"
+    uris: "{{ item.uri }}"
+    suites: "{{ item.suite }}"
+    components: main
+    signed_by: "{{ item.key }}"
+  loop:
+    - name: github-cli
+      uri: https://cli.github.com/packages
+      suite: stable
+      key: https://cli.github.com/packages/githubcli-archive-keyring.gpg
+    - name: mise
+      uri: https://mise.jdx.dev/deb
+      suite: stable
+      key: https://mise.jdx.dev/gpg-key.pub
+    - name: claude-code
+      uri: "https://downloads.claude.ai/claude-code/apt/{{ claude_code_channel }}"
+      suite: "{{ claude_code_channel }}"
+      key: https://downloads.claude.ai/keys/claude-code.asc
+    - name: nodesource   # Node for OpenChamber and OpenCode, not for projects
+      uri: https://deb.nodesource.com/node_24.x
+      suite: nodistro
+      key: https://deb.nodesource.com/gpgkey/nodesource-repo.gpg.key
+  loop_control:
+    label: "{{ item.name }}"
+  register: repos
+
+- name: Install developer tools
+  ansible.builtin.apt:
+    name: [gh, mise, claude-code, nodejs]
+    state: "{{ 'latest' if homelab_upgrade else 'present' }}"
+    update_cache: "{{ repos is changed }}"
+  ignore_errors: "{{ ansible_check_mode }}"   # a first dry run has no repositories yet
+
+- name: Install OpenCode
+  ansible.builtin.import_tasks: npm-tool.yml
+  vars:
+    npm_package: "@opencode/cli"
+    npm_command: opencode
+
+- name: Install system libraries for Chromium and Playwright
+  ansible.builtin.apt:
+    # Playwright's own list for Ubuntu 24.04 and 26.04:
+    # packages/playwright-core/src/server/registry/nativeDeps.ts
+    name:
+      - fonts-freefont-ttf
+      - fonts-liberation
+      - fonts-noto-color-emoji
+      - fonts-unifont
+      - libasound2t64
+      - libatk-bridge2.0-0t64
+      - libatk1.0-0t64
+      - libatspi2.0-0t64
+      - libcairo2
+      - libcups2t64
+      - libdbus-1-3
+      - libdrm2
+      - libfontconfig1
+      - libfreetype6
+      - libgbm1
+      - libglib2.0-0t64
+      - libnspr4
+      - libnss3
+      - libpango-1.0-0
+      - libx11-6
+      - libxcb1
+      - libxcomposite1
+      - libxdamage1
+      - libxext6
+      - libxfixes3
+      - libxkbcommon0
+      - libxrandr2
+      - xvfb
+
+# Ubuntu blocks the kernel feature Chromium's sandbox needs, except for
+# programs with a profile like this one. Without it, agents would have to run
+# browsers with the sandbox off.
+- name: Allow the sandbox of Playwright's Chromium
+  ansible.builtin.template:
+    src: apparmor-playwright
+    dest: /etc/apparmor.d/homelab-playwright
+    mode: "0644"
+  notify: Load the Chromium profile
+  when: not in_container
+
+- name: Set up the agent account's environment
+  ansible.builtin.import_tasks: environment.yml

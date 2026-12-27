@@ -1,0 +1,61 @@
+# Sets up this machine. Run it with "homelab apply", not directly.
+- name: Homelab
+  hosts: localhost
+  connection: local
+  gather_facts: true
+  vars_files: [settings.yml]
+  vars:
+    homelab_upgrade: false   # true for "homelab update" and the first run
+    in_container: "{{ ansible_facts.virtualization_type in ['lxc', 'container', 'docker', 'podman'] }}"
+    agent: "{{ agent_user or admin_user }}"
+    agent_home: "{{ getent_passwd[agent][4] | default('/home/' ~ agent) }}"
+    agent_uid: "{{ getent_passwd[agent][1] | default('') }}"
+    admin_home: "{{ getent_passwd[admin_user][4] }}"
+    # Lets tasks that run as the agent account reach its systemd services.
+    agent_env:
+      XDG_RUNTIME_DIR: "/run/user/{{ agent_uid }}"
+      DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ agent_uid }}/bus"
+  module_defaults:
+    ansible.builtin.apt:
+      lock_timeout: 600   # a fresh Ubuntu is often still updating itself
+  environment:
+    DEBIAN_FRONTEND: noninteractive
+    NEEDRESTART_MODE: l   # list services that need a restart, don't restart them
+
+  pre_tasks:
+    - name: Check that this is a supported Ubuntu
+      ansible.builtin.assert:
+        that:
+          - ansible_facts.distribution == 'Ubuntu'
+          - ansible_facts.distribution_version in ['24.04', '26.04']
+          - ansible_facts.architecture in ['x86_64', 'aarch64']
+          - admin_user not in ['', 'root']
+        fail_msg: Needs Ubuntu 24.04 or 26.04 on x86-64 or arm64, run by a normal user with sudo.
+      tags: always
+
+    - name: Look up the accounts
+      ansible.builtin.getent:
+        database: passwd
+      tags: always
+
+  roles:
+    - { role: accounts, tags: always }
+    - { role: base, when: enable_base, tags: base }
+    - { role: access, when: enable_access, tags: access }
+    - { role: tailscale, when: enable_tailscale, tags: tailscale }
+    - { role: docker, when: enable_docker, tags: docker }
+    - { role: dev, when: enable_dev, tags: dev }
+    - { role: openchamber, when: enable_openchamber, tags: openchamber }
+    - { role: desktop, when: enable_desktop, tags: desktop }
+    - { role: dotfiles, when: enable_dotfiles, tags: dotfiles }
+    - { role: services, when: enable_docker, tags: services }
+    - { role: backup, tags: backup }
+
+  post_tasks:
+    - name: Share OpenChamber and services inside the tailnet
+      ansible.builtin.command: "{{ playbook_dir }}/scripts/share.sh {{ '--dry-run' if ansible_check_mode else '' }}"
+      register: share
+      changed_when: "'changed:' in share.stdout"
+      check_mode: false
+      when: enable_tailscale
+      tags: [services, openchamber, tailscale]

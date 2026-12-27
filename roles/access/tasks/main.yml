@@ -1,0 +1,93 @@
+# Order matters: nothing here may lock you out of a machine you only reach
+# over SSH. Passwords stay on until a key is proven to work, and the firewall
+# allows SSH before it is turned on.
+- name: Install SSH server and firewall
+  ansible.builtin.apt:
+    name: [openssh-server, ufw]
+
+- name: Look for your SSH keys
+  ansible.builtin.stat:
+    path: "{{ admin_home }}/.ssh/authorized_keys"
+  register: admin_keys
+
+- name: Create the agent account's SSH folder
+  ansible.builtin.file:
+    path: "{{ agent_home }}/.ssh"
+    state: directory
+    owner: "{{ agent }}"
+    group: "{{ agent }}"
+    mode: "0700"
+
+- name: Let the same keys log in to the agent account
+  ansible.builtin.copy:
+    src: "{{ admin_home }}/.ssh/authorized_keys"
+    dest: "{{ agent_home }}/.ssh/authorized_keys"
+    remote_src: true
+    owner: "{{ agent }}"
+    group: "{{ agent }}"
+    mode: "0600"
+  when: admin_keys.stat.exists and agent != admin_user
+
+- name: Check whether you have logged in with an installed key
+  ansible.builtin.command: "{{ playbook_dir }}/scripts/ssh-key-proven.sh {{ admin_user }}"
+  register: key_proven
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Configure the SSH server
+  vars:
+    password_login: "{{ 'no' if ssh_password_login == 'auto' and key_proven.rc == 0 else 'yes' }}"
+  block:
+    - name: Write the SSH settings
+      ansible.builtin.template:
+        src: sshd.conf
+        dest: /etc/ssh/sshd_config.d/10-homelab.conf
+        mode: "0644"
+      register: sshd_config
+      notify: Reload SSH
+
+    - name: Test the complete SSH configuration
+      ansible.builtin.shell: mkdir -p /run/sshd && sshd -t
+      changed_when: false
+      when: sshd_config is changed   # noqa no-handler - must run before the reload
+  rescue:
+    - name: Remove the broken SSH settings
+      ansible.builtin.file:
+        path: /etc/ssh/sshd_config.d/10-homelab.conf
+        state: absent
+    - name: Stop
+      ansible.builtin.fail:
+        msg: The SSH server rejected the new settings, so they were removed. SSH works as before.
+
+- name: Find the ports SSH listens on
+  ansible.builtin.shell: set -o pipefail; mkdir -p /run/sshd && sshd -T | awk '$1 == "port" {print $2}'
+  args:
+    executable: /bin/bash
+  register: ssh_ports
+  changed_when: false
+  check_mode: false
+
+- name: Allow SSH through the firewall
+  community.general.ufw:
+    rule: allow
+    port: "{{ item }}"
+    proto: tcp
+    comment: SSH
+  loop: "{{ ssh_ports.stdout_lines | default(['22'], true) }}"
+
+- name: Allow everything from your own Tailscale devices
+  community.general.ufw:
+    rule: allow
+    direction: in
+    interface: tailscale0
+    comment: Tailscale
+
+- name: Block other incoming connections
+  community.general.ufw:
+    default: deny
+    direction: incoming
+
+- name: Turn the firewall on
+  community.general.ufw:
+    state: enabled

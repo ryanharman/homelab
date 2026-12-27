@@ -1,0 +1,61 @@
+# GNOME Remote Login: the full screen over RDP, also when nobody is logged in.
+# "homelab desktop" sets its user name and password. The firewall lets only
+# Tailscale devices reach it.
+- name: Look for GNOME
+  ansible.builtin.stat:
+    path: /usr/sbin/gdm3
+  register: gdm
+
+- name: Set up remote login
+  when: gdm.stat.exists
+  vars:
+    grd_dir: /var/lib/gnome-remote-desktop/.local/share/gnome-remote-desktop
+  block:
+    - name: Install GNOME Remote Desktop
+      ansible.builtin.apt:
+        name: gnome-remote-desktop
+
+    - name: Create its key folder
+      ansible.builtin.file:
+        path: "{{ grd_dir }}"
+        state: directory
+        owner: gnome-remote-desktop
+        group: gnome-remote-desktop
+        mode: "0700"
+
+    - name: Create its certificate
+      ansible.builtin.command:
+        cmd: >-
+          openssl req -new -x509 -newkey rsa:4096 -nodes -days 3650 -subj /CN=homelab
+          -out {{ grd_dir }}/tls.crt -keyout {{ grd_dir }}/tls.key
+        creates: "{{ grd_dir }}/tls.key"
+
+    - name: Let the service read its certificate
+      ansible.builtin.file:
+        path: "{{ grd_dir }}/{{ item }}"
+        owner: gnome-remote-desktop
+        group: gnome-remote-desktop
+        mode: "0600"
+      loop: [tls.crt, tls.key]
+
+    - name: Read the current remote login settings
+      ansible.builtin.command: grdctl --system status
+      register: grd
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Turn on remote login
+      ansible.builtin.shell: |
+        set -e
+        grdctl --system rdp set-tls-key {{ grd_dir }}/tls.key
+        grdctl --system rdp set-tls-cert {{ grd_dir }}/tls.crt
+        grdctl --system rdp enable
+      when: "'Status: enabled' not in grd.stdout or (grd_dir ~ '/tls.key') not in grd.stdout"
+      changed_when: true
+
+    - name: Start remote login
+      ansible.builtin.systemd_service:
+        name: gnome-remote-desktop
+        enabled: true
+        state: started

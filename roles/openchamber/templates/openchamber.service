@@ -1,0 +1,18 @@
+# Managed by homelab.
+[Unit]
+Description=OpenChamber web server
+After=network-online.target
+ConditionPathExists=%h/.config/homelab/openchamber-password
+
+[Service]
+ExecStart=/usr/bin/node %h/.local/lib/node_modules/@openchamber/web/build/bin/cli.js serve --foreground --host 127.0.0.1 --port {{ openchamber_port }}
+Environment=OPENCHAMBER_UI_PASSWORD_FILE=%h/.config/homelab/openchamber-password
+WorkingDirectory=%h
+Restart=always
+RestartSec=5
+SuccessExitStatus=143
+# If one agent's job is killed for using too much memory, keep the rest running.
+OOMPolicy=continue
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,12 @@
+# Managed by homelab.
+[Unit]
+Description=Homelab backup
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart={{ playbook_dir }}/scripts/backup.sh run
+Environment=HOME=/root
+Nice=10
+IOSchedulingClass=idle

@@ -1,0 +1,7 @@
+# Managed by homelab.
+abi <abi/4.0>,
+include <tunables/global>
+
+profile homelab-playwright {{ agent_home }}/.cache/ms-playwright/**/{chrome,chrome-headless-shell,headless_shell} flags=(unconfined) {
+  userns,
+}

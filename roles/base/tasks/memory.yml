@@ -1,0 +1,71 @@
+# When memory runs out, one large process should die, not SSH, Tailscale or the
+# whole OpenChamber service. earlyoom kills the single largest process.
+# systemd-oomd (default on Ubuntu Desktop) kills whole services, so it is off.
+- name: Install memory tools
+  ansible.builtin.apt:
+    name: [earlyoom, systemd-zram-generator]
+
+- name: Use compressed memory as the first swap
+  ansible.builtin.copy:
+    dest: /etc/systemd/zram-generator.conf
+    content: |
+      [zram0]
+      zram-size = min(ram / 2, 8192)
+      compression-algorithm = zstd
+      swap-priority = 100
+    mode: "0644"
+  notify: Start zram
+
+- name: Look for swap on disk
+  ansible.builtin.command: grep -Eq '^[^#].*\sswap\s' /etc/fstab
+  register: disk_swap
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: Create a swap file
+  when: disk_swap.rc != 0 and swap_file_gb > 0
+  block:
+    - name: Reserve space for the swap file
+      ansible.builtin.shell: |
+        set -e
+        umask 077
+        fallocate -l {{ swap_file_gb }}G /swapfile
+        mkswap /swapfile
+      args:
+        creates: /swapfile
+
+    - name: Use the swap file at every start
+      ansible.posix.mount:
+        path: none
+        src: /swapfile
+        fstype: swap
+        opts: sw
+        state: present
+
+    - name: Use the swap file now
+      ansible.builtin.command: swapon /swapfile
+      changed_when: true
+
+- name: Turn off systemd-oomd
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    state: stopped
+    masked: true
+  loop: [systemd-oomd.socket, systemd-oomd.service]
+  failed_when: false   # Ubuntu Server does not have it
+
+- name: Configure earlyoom
+  ansible.builtin.copy:
+    dest: /etc/default/earlyoom
+    content: |
+      # Act when under 5% memory and under 50% swap is free.
+      EARLYOOM_ARGS="-r 3600 -m 5,2 -s 50,25 --avoid '^(systemd|sshd|tailscaled|dockerd|containerd|gdm|gnome-shell|openchamber)'"
+    mode: "0644"
+  notify: Restart earlyoom
+
+- name: Start earlyoom
+  ansible.builtin.systemd_service:
+    name: earlyoom
+    enabled: true
+    state: started

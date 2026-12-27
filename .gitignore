@@ -1,0 +1,7 @@
+# Settings of one machine. Never commit them: this repository is public.
+settings.local.yml
+*.env
+!*.example.env
+.ansible/
+*.retry
+.DS_Store

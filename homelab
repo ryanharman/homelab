@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# The one command for daily use. "homelab help" lists what it does.
+set -euo pipefail
+
+dir=$(dirname "$(readlink -f "$0")")
+scripts=$dir/scripts
+
+usage() {
+  cat <<'TEXT'
+homelab apply              make this machine match the settings
+homelab plan               show what apply would change, without changing it
+homelab update             get the latest setup and software, then apply
+homelab check [--quick]    report what works and what still needs you
+
+homelab setup              walk through the manual steps (safe to repeat)
+homelab keys               add your GitHub public keys for SSH login
+homelab password           set the OpenChamber password
+homelab desktop            set the remote desktop user name and password
+homelab agent              open a shell in the account the agents use
+
+homelab edit SERVICE       change a service's settings and secrets
+homelab compose SERVICE …  run docker compose for a service, e.g. "logs -f"
+homelab backup setup|run|test|restore|snapshots
+TEXT
+}
+
+playbook() {
+  local extra=()
+  [ -f "$dir/settings.local.yml" ] && extra=(-e "@$dir/settings.local.yml")
+  # Root runs the playbook, so sudo asks for your password only once.
+  (cd "$dir" && sudo env ANSIBLE_CONFIG="$dir/ansible.cfg" LC_ALL=C.UTF-8 \
+    ansible-playbook -i localhost, site.yml -e "admin_user=$admin" "${extra[@]}" "$@")
+}
+
+admin=${SUDO_USER:-$(id -un)}
+if [ "$admin" = root ]; then
+  echo "Run this as your own user, not as root." >&2
+  exit 1
+fi
+
+command=${1:-help}
+[ $# -eq 0 ] || shift
+case $command in
+  apply) playbook "$@" ;;
+  plan) playbook --check --diff "$@" ;;
+  update)
+    git -C "$dir" pull --ff-only
+    playbook -e homelab_upgrade=true "$@"
+    ;;
+  check) sudo "$scripts/check.sh" "$@" ;;
+  setup) "$scripts/setup.sh" ;;
+  keys | password | desktop) "$scripts/setup.sh" "$command" ;;
+  agent) sudo -iu "$(jq -r .agent /etc/homelab/state.json)" ;;
+  edit)
+    file=/etc/homelab/secrets/${1:?Which service?}.env
+    sudo test -f "$file" || { echo "Add $1 to services_enabled first, then run: homelab apply" >&2; exit 1; }
+    sudoedit "$file"
+    playbook --tags services
+    ;;
+  compose)
+    service=${1:?Which service?}
+    shift
+    sudo env DATA="$(jq -r .data_root /etc/homelab/state.json)/$service" docker compose \
+      --project-name "$service" --env-file "/etc/homelab/secrets/$service.env" \
+      --file "$dir/services/$service/compose.yaml" "$@"
+    ;;
+  backup) sudo "$scripts/backup.sh" "$@" ;;
+  help | -h | --help) usage ;;
+  *) usage >&2; exit 2 ;;
+esac

@@ -1,0 +1,6 @@
+profile: production
+exclude_paths: [services/, .github/, renovate.json]
+skip_list:
+  - var-naming[no-role-prefix]   # one repository, no role is published
+  - name[template]
+  - role-name[path]

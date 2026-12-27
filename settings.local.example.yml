@@ -1,0 +1,7 @@
+# Copy to settings.local.yml, which git ignores, and keep only what you change:
+#   cp settings.local.example.yml settings.local.yml
+# All settings and their defaults are in settings.yml. Then run: homelab apply
+
+# timezone: Etc/UTC
+# services_enabled: [minecraft]
+# backup_repository: /mnt/backup/homelab
