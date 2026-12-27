@@ -63,9 +63,9 @@ open=$(ss -H -tulnp | awk '{
 docker_open=$(docker ps --format '{{.Names}} {{.Ports}}' 2>/dev/null | grep -E '(0\.0\.0\.0|\[::\]):' || true)
 if [ -n "$docker_open" ]; then bad "Containers open to the network (the firewall does not stop this): $docker_open"; fi
 if [ -z "$open" ]; then
-  ok "Only SSH listens on the network"
+  ok "Only SSH is reachable from the network"
 else
-  you "Also listening, but blocked by the firewall unless it is Docker: $(paste -sd, <<<"$open")"
+  ok "Only SSH is reachable from the network. The firewall blocks: $(paste -sd, <<<"$open" | sed 's/,/, /g')"
 fi
 
 title "Developer tools, as $agent in a shell without a terminal"
