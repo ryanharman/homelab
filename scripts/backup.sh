@@ -7,6 +7,7 @@
 #   snapshots   list backups
 # Any failure stops the script with an error, which "homelab check" shows.
 set -euo pipefail
+shopt -s inherit_errexit   # also stop on errors inside $(...)
 umask 077
 
 state() { jq -r ".$1" /etc/homelab/state.json; }
@@ -52,17 +53,28 @@ setup() {
   fi
 }
 
-# What to back up: settings and secrets, the agent account's work, and what
-# each enabled service lists.
+# What to back up: settings and secrets, services that exist only on this
+# machine, the agent account's work, and what each enabled service lists.
 list_paths() {
-  local repo_dir root home
-  repo_dir=$(dirname "$(readlink -f "$0")")/..
+  local repo_dir root home path
+  repo_dir=$(dirname "$(dirname "$(readlink -f "$0")")")
   root=$(state data_root)
-  home=$(state agent_home)
+  home=$(realpath -e "$(state agent_home)")
   echo /etc/homelab
-  realpath -e "$repo_dir/settings.local.yml" 2>/dev/null || true
-  jq -r --arg home "$home" '.backup_home_paths[] | "\($home)/\(.)"' /etc/homelab/state.json |
-    while read -r path; do [ ! -e "$path" ] || echo "$path"; done
+  [ ! -e "$repo_dir/settings.local.yml" ] || realpath -e "$repo_dir/settings.local.yml"
+  git -c safe.directory="$repo_dir" -C "$repo_dir" ls-files --others --directory -- services |
+    while read -r path; do echo "$repo_dir/$path"; done
+  jq -r '.backup_home_paths[]' /etc/homelab/state.json | while read -r path; do
+    path=$home/$path
+    if [ ! -e "$path" ]; then
+      echo "Not there yet, so skipped: $path" >&2
+    elif [ "$(realpath -e "$path")" != "$path" ]; then
+      echo "Not backed up, because it is a link or in a linked folder: $path" >&2
+      return 1
+    else
+      echo "$path"
+    fi
+  done
   jq -r --arg root "$root" 'to_entries[] | select(.value.enabled and .value.backup != "none") |
     .key as $name | .value.backup[] | "\($root)/\($name)/\(.)"' /etc/homelab/services.json
 }
@@ -79,8 +91,9 @@ check_restore() {
 
 run() {
   load
-  local paths path
-  mapfile -t paths < <(list_paths)
+  local list paths path
+  list=$(list_paths)   # on its own line, so that an error in it stops the backup
+  mapfile -t paths <<<"$list"
   # restic only warns about a missing folder, and then backs up nothing for it.
   for path in "${paths[@]}"; do
     [ -e "$path" ] || { echo "Missing, so not backed up: $path" >&2; exit 1; }
@@ -98,10 +111,14 @@ run() {
 restore() {
   load
   restic snapshots --latest 1
-  local answer
+  local answer agent home
+  agent=$(state agent)
+  home=$(state agent_home)
   read -rp "Overwrite files on this machine with this backup? Type yes: " answer
   [ "$answer" = yes ] || exit 1
-  restic restore latest --target /
+  restic restore latest --target / --exclude "$home"
+  # As the agent account: root would follow a link an agent put there.
+  restic dump --archive tar latest "$home" | runuser -u "$agent" -- tar -xpf - -C /
   echo "Restored. Now run: homelab apply"
 }
 
