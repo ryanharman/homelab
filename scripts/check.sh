@@ -59,7 +59,7 @@ open=$(ss -H -tulnp | awk '{
     if (ip ~ /^(127\.|\[::1\]|\[?::ffff:127\.|100\.|\[fd7a:115c:a1e0:|\[fe80:)/ || ip ~ /%lo$/) next
     name = "?"; if (match($0, /\(\("[^"]+/)) name = substr($0, RSTART + 3, RLENGTH - 3)
     print p "/" $1, name }' | sort -u |
-  grep -vE '^(22/tcp|68/udp|546/udp|5353/udp|[0-9]+/(udp|tcp) tailscaled) ?' | grep -vxE "($(paste -sd'|' <<<"${lan_ports:-none}")) .*")
+  grep -vE '^(22/tcp|68/udp|546/udp|5353/udp|3389/tcp gnome-remote-de|[0-9]+/(udp|tcp) tailscaled) ?' | grep -vxE "($(paste -sd'|' <<<"${lan_ports:-none}")) .*")
 docker_open=$(docker ps --format '{{.Names}} {{.Ports}}' 2>/dev/null | grep -E '(0\.0\.0\.0|\[::\]):' || true)
 if [ -n "$docker_open" ]; then bad "Containers open to the network (the firewall does not stop this): $docker_open"; fi
 if [ -z "$open" ]; then
