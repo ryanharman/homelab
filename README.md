@@ -211,8 +211,8 @@ NAME=hello
 
 **Keep it here or push it?** A new folder in `services/` exists only on this machine until you push it.
 
-- **Keep it here** if it says anything about you or your home. `homelab backup` includes such folders.
-  Without a backup they are gone when the disk breaks.
+- **Keep it here** if it says anything about you or your home. `homelab backup` includes everything in
+  `services/` that isn't on GitHub. Without a backup it is gone when the disk breaks.
 - **Push it** if others may read it. This repository is public, also its history, for good. Only the
   secrets file stays out by itself, so check names, addresses and domains yourself.
 
@@ -232,8 +232,8 @@ homelab apply && homelab backup setup && homelab backup run
 ```
 
 `setup` creates the backup password and shows it once. **Save it in your password manager**: a backup
-can't be opened without it. After that, a daily run backs up the settings, the secrets, service folders
-you didn't push, the agent account's work and what each service lists. It then restores the settings and
+can't be opened without it. After that, a daily run backs up the settings, the secrets, service files
+that aren't on GitHub, the agent account's work and what each service lists. It then restores the settings and
 secrets to a temporary folder and compares them. `homelab backup test` does that for everything.
 
 **Rebuild on a new disk:** set up Ubuntu as above with the same user name, set the same `backup_repository`, run

@@ -53,30 +53,47 @@ setup() {
   fi
 }
 
-# What to back up: settings and secrets, services that exist only on this
-# machine, the agent account's work, and what each enabled service lists.
+# What to back up: settings and secrets, service files that aren't on GitHub, the
+# agent account's work, and what each enabled service lists.
 list_paths() {
-  local repo_dir root home path
+  local repo_dir root path
   repo_dir=$(dirname "$(dirname "$(readlink -f "$0")")")
   root=$(state data_root)
-  home=$(realpath -e "$(state agent_home)")
   echo /etc/homelab
   [ ! -e "$repo_dir/settings.local.yml" ] || realpath -e "$repo_dir/settings.local.yml"
-  git -c safe.directory="$repo_dir" -C "$repo_dir" ls-files --others --directory -- services |
-    while read -r path; do echo "$repo_dir/$path"; done
+  {
+    in_repo "$repo_dir" ls-files --others --directory -- services
+    # Changed since the last commit that GitHub has, committed or not.
+    in_repo "$repo_dir" diff --name-only --diff-filter=d --merge-base '@{upstream}' -- services
+  } | while read -r path; do echo "$repo_dir/$path"; done
   jq -r '.backup_home_paths[]' /etc/homelab/state.json | while read -r path; do
-    path=$home/$path
-    if [ ! -e "$path" ]; then
-      echo "Not there yet, so skipped: $path" >&2
-    elif [ "$(realpath -e "$path")" != "$path" ]; then
-      echo "Not backed up, because it is a link or in a linked folder: $path" >&2
-      return 1
-    else
-      echo "$path"
-    fi
+    if [ -e "$home/$path" ]; then echo "$home/$path"; else echo "Not there yet, so skipped: $home/$path" >&2; fi
   done
-  jq -r --arg root "$root" 'to_entries[] | select(.value.enabled and .value.backup != "none") |
+  [ ! -f /etc/homelab/services.json ] || jq -r --arg root "$root" '
+    to_entries[] | select(.value.enabled and .value.backup != "none") |
     .key as $name | .value.backup[] | "\($root)/\($name)/\(.)"' /etc/homelab/services.json
+}
+# Root only reads here: without optional locks git leaves your repository alone.
+in_repo() { git --no-optional-locks -c safe.directory="$1" -c core.quotePath=false -C "$@"; }
+
+# Root reads the agent account's files. An agent could swap a folder for a link at
+# that moment, and so get a file it may not read into its own backup. Such a file
+# has another owner. Containers of the agent account use owners from 100000 up.
+check_owners() {
+  local listing id foreign
+  listing=$(mktemp)
+  restic ls --json latest --host "$(hostname)" >"$listing"
+  foreign=$(jq -r --arg home "$home/" --argjson agent "$(state agent_uid)" '
+    select((.struct_type // .message_type) == "node" and (.path | startswith($home)) and .uid != $agent and .uid < 100000) | .path' "$listing")
+  id=$(jq -r 'select((.struct_type // .message_type) == "snapshot") | .id' "$listing")
+  rm -f "$listing"
+  [ -n "$id" ] || { echo "Could not read back what was backed up." >&2; exit 1; }
+  [ -n "$foreign" ] || return 0
+  restic forget "$id"
+  echo "Backup removed again. In the agent account's folder, these files belong to another account:" >&2
+  head -20 <<<"$foreign" >&2
+  echo "If you put them there, give them to the agent account with chown -h. If not, an agent may be attacking." >&2
+  exit 1
 }
 
 # Restores this machine's secrets and settings from the backup and compares them.
@@ -91,18 +108,28 @@ check_restore() {
 
 run() {
   load
-  local list paths path
+  local home list path paths=() skipped=0
+  home=$(realpath -e "$(state agent_home)")
   list=$(list_paths)   # on its own line, so that an error in it stops the backup
-  mapfile -t paths <<<"$list"
-  # restic only warns about a missing folder, and then backs up nothing for it.
-  for path in "${paths[@]}"; do
-    [ -e "$path" ] || { echo "Missing, so not backed up: $path" >&2; exit 1; }
-  done
+  # One bad folder must not stop the backup of the others, but it is an error.
+  while read -r path; do
+    if [ ! -e "$path" ]; then
+      echo "Missing, so not backed up: $path" >&2
+      skipped=1
+    elif [[ $path == "$home"/* && $(realpath -e "$path") != "$path" ]]; then
+      echo "A link or in a linked folder, so not backed up: $path" >&2
+      skipped=1
+    else
+      paths+=("$path")
+    fi
+  done <<<"$list"
   restic backup --host "$(hostname)" --exclude node_modules --exclude .cache --one-file-system "${paths[@]}"
+  check_owners
   # shellcheck disable=SC2046
   restic forget --host "$(hostname)" --prune $(state backup_keep)
   check_restore --include /etc/homelab
   [ "$(date +%u)" != 7 ] || restic check --read-data-subset=5%
+  [ "$skipped" = 0 ] || { echo "The rest is backed up. See above for what is not." >&2; exit 1; }
   mkdir -p "$(dirname "$stamp")"
   date +%s >"$stamp"
   echo "Backup and restore check finished."
