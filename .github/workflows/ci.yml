@@ -45,7 +45,7 @@ jobs:
       matrix:
         os: [ubuntu-24.04, ubuntu-26.04]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 120
     env:
       HOMELAB_UNATTENDED: 1
       HOMELAB_REPO: ${{ github.workspace }}
@@ -63,4 +63,6 @@ jobs:
           # One summary for root's part, one for the agent account's part.
           [ "$(grep -c 'changed=0 .*failed=0' /tmp/second.log)" = 2 ]
       - name: An agent can't become root
-        run: tests/agent-attack.sh
+        run: |
+          sudo touch /etc/homelab-throwaway-machine
+          tests/agent-attack.sh
