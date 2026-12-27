@@ -12,13 +12,16 @@ agent_home=$(state agent_home)
 port=$(state openchamber_port)
 bad=0
 
-ok() { printf '  ok   %s\n' "$1"; }
-you() { printf '  you  %s\n' "$1"; }
-bad() { printf '  BAD  %s\n' "$1"; bad=1; }
+# Only plain text: some of it comes from programs of the agent account.
+line() { printf '  %s  %s\n' "$1" "${2//[^[:print:]]/ }"; }
+ok() { line 'ok ' "$1"; }
+you() { line you "$1"; }
+bad() { line BAD "$1"; bad=1; }
 title() { printf '\n%s\n' "$1"; }
 have() { command -v "$1" >/dev/null; }
-as_agent() { runuser -u "$agent" -- env -i HOME="$agent_home" USER="$agent" SSH_CLIENT=check SHLVL=0 \
-  PATH=/usr/bin:/bin XDG_RUNTIME_DIR="/run/user/$(state agent_uid)" "$@"; }
+# Without your terminal, so that nothing an agent left behind can read what you type.
+as_agent() { setsid --wait runuser -u "$agent" -- env -i HOME="$agent_home" USER="$agent" SSH_CLIENT=check SHLVL=0 \
+  PATH=/usr/bin:/bin XDG_RUNTIME_DIR="/run/user/$(state agent_uid)" "$@" </dev/null; }
 
 title "Machine"
 free -m | awk '
@@ -34,16 +37,19 @@ failed=$(systemctl --failed --plain --no-legend | awk '{print $1}' | paste -sd' 
 if [ -z "$failed" ]; then ok "No failed system services"; else bad "Failed system services: $failed"; fi
 
 title "Access"
-mkdir -p /run/sshd   # sshd -T needs it when SSH has not been used yet
 if systemctl is-active --quiet ssh.socket || systemctl is-active --quiet ssh.service; then ok "SSH runs"; else bad "SSH is not running"; fi
-if [ "$(sshd -T 2>/dev/null | awk '$1 == "passwordauthentication" {print $2}')" = no ]; then
+offers=$("$dir/scripts/ssh-offers-passwords.sh" 2>/dev/null)
+if [ "$offers" = no ]; then
   ok "SSH accepts keys only"
+elif [ "$offers" != yes ]; then
+  bad "Could not ask the SSH server whether it accepts passwords"
 elif [ -s "$(getent passwd "$admin" | cut -d: -f6)/.ssh/authorized_keys" ]; then
   you "SSH still accepts passwords. Log in once with your key, then run: homelab apply"
 else
   you "SSH still accepts passwords. Add a key: homelab keys"
 fi
-if LC_ALL=C ufw status 2>/dev/null | grep -q '^Status: active'; then ok "Firewall is on"; else bad "Firewall is off"; fi
+firewall=off
+if LC_ALL=C ufw status 2>/dev/null | grep -q '^Status: active'; then firewall=on; ok "Firewall is on"; else bad "Firewall is off"; fi
 if have tailscale; then
   if tailscale status >/dev/null 2>&1; then
     ok "Tailscale: $(tailscale status --json | jq -r '.Self.DNSName | rtrimstr(".")')"
@@ -52,20 +58,32 @@ if have tailscale; then
   fi
 fi
 
-# Everything that listens beyond this machine itself, except what should.
+# What other devices on the network can reach. Three ways in: SSH, firewall rules
+# of your own, and containers, whose ports the firewall doesn't filter.
+ssh_ports=$("$dir/scripts/ssh-ports.sh" 2>/dev/null)
 lan_ports=$(jq -r '.[] | select(.enabled) | .lan_ports // [] | .[]' /etc/homelab/services.json 2>/dev/null)
-open=$(ss -H -tulnp | awk '{
+container_ports=$(docker ps --format '{{.Names}} {{.Ports}}' 2>/dev/null | awk '{
+    for (i = 2; i <= NF; i++) if ($i ~ /->/ && $i !~ /^(127\.|\[::1\])/) {
+      port = $i; sub(/->.*/, "", port); sub(/.*:/, "", port)
+      kind = $i; sub(/.*\//, "", kind); sub(/,$/, "", kind)
+      print port "/" kind, $1 } }' | sort -u | grep -vE "^($(paste -sd'|' <<<"${lan_ports:-none}")) ")
+own_rules=$(LC_ALL=C ufw show added 2>/dev/null | grep '^ufw allow' | grep -vE "tailscale0|^ufw allow ($(paste -sd'|' <<<"$ssh_ports"))/tcp( |$)")
+listening=$(ss -H -tulnp | awk '{
     n = split($5, a, ":"); p = a[n]; ip = substr($5, 1, length($5) - length(p) - 1)
     if (ip ~ /^(127\.|\[::1\]|\[?::ffff:127\.|100\.|\[fd7a:115c:a1e0:|\[fe80:)/ || ip ~ /%lo$/) next
     name = "?"; if (match($0, /\(\("[^"]+/)) name = substr($0, RSTART + 3, RLENGTH - 3)
     print p "/" $1, name }' | sort -u |
-  grep -vE '^(22/tcp|68/udp|546/udp|5353/udp|3389/tcp gnome-remote-de|[0-9]+/(udp|tcp) tailscaled) ?' | grep -vxE "($(paste -sd'|' <<<"${lan_ports:-none}")) .*")
-docker_open=$(docker ps --format '{{.Names}} {{.Ports}}' 2>/dev/null | grep -E '(0\.0\.0\.0|\[::\]):' || true)
-if [ -n "$docker_open" ]; then bad "Containers open to the network (the firewall does not stop this): $docker_open"; fi
-if [ -z "$open" ]; then
-  ok "Only SSH is reachable from the network"
-else
-  ok "Only SSH is reachable from the network. The firewall blocks: $(paste -sd, <<<"$open" | sed 's/,/, /g')"
+  grep -vE "^(($(paste -sd'|' <<<"$ssh_ports"))/tcp|68/udp|546/udp|5353/udp) |docker-proxy$|tailscaled$")
+one_line() { paste -sd, <<<"$1" | sed 's/,/, /g'; }
+[ -z "$container_ports" ] || bad "Containers anyone on your network can reach: $(one_line "$container_ports")"
+[ -z "$own_rules" ] || you "The firewall also lets in, by rules homelab didn't make: $(one_line "$own_rules")"
+if [ "$firewall" = off ]; then
+  bad "Your network can reach: SSH${listening:+, $(one_line "$listening")}"
+elif [ -z "$container_ports$own_rules" ]; then
+  ok "From your network, only SSH${lan_ports:+ and $(one_line "$lan_ports")} is reachable"
+fi
+if have cloudflared || docker ps --format '{{.Image}}' 2>/dev/null | grep -q cloudflared; then
+  you "cloudflared is here. What its tunnel serves is open to the internet"
 fi
 
 title "Developer tools, as $agent in a shell without a terminal"
@@ -73,6 +91,12 @@ for tool in "git --version" "gh --version" "mise --version" "claude --version" "
   out=$(as_agent timeout 60 bash -c "$tool" 2>&1 | head -1)
   if as_agent timeout 60 bash -c "$tool" >/dev/null 2>&1; then ok "${tool% *}: $out"; else bad "${tool% *} does not start: $out"; fi
 done
+# Only the kind of token, never the token itself.
+case $(as_agent timeout 20 gh auth token 2>/dev/null) in
+  "") you "GitHub is not signed in. See README, GitHub for the agent" ;;
+  github_pat_*) ok "GitHub: a token limited to chosen repositories. Never include this one" ;;
+  *) bad "GitHub: this login reaches all your repositories, also this one, which runs as root. See README" ;;
+esac
 if have docker; then
   if as_agent bash -c 'docker info' >/dev/null 2>&1; then ok "Rootless Docker runs"; else bad "Rootless Docker is not running"; fi
 fi
@@ -138,7 +162,7 @@ grep -qE '^/' <<<"$(state backup_repository)" && [ "$(stat -c %d "$(state backup
 if [ "${1:-}" != --quick ]; then
   title "Settings"
   if result=$(SUDO_USER=$admin "$dir/homelab" plan 2>&1); then
-    changed=$(sed -n 's/^localhost.*changed=\([0-9]*\).*/\1/p' <<<"$result")
+    changed=$(grep -oE '^localhost .*changed=[0-9]+' <<<"$result" | awk -F= '{sum += $NF} END {print sum + 0}')
     if [ "$changed" = 0 ]; then ok "This machine matches the settings"
     else you "$changed differences from the settings. See: homelab plan"; fi
   else
