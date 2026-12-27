@@ -34,10 +34,10 @@ done <<<"$(cat "$record" 2>/dev/null || true)"
 while read -r kind port target; do
   [ -n "$kind" ] || continue
   has "$current" "$kind $port $target" && continue
-  echo "changed: share $kind port $port"
-  if ! run --bg "--$kind=$port" "$target" </dev/null; then
-    echo "If a link is shown above, open it to allow HTTPS in your tailnet, then run: homelab apply" >&2
-    exit 1
+  if run --bg "--$kind=$port" "$target" </dev/null 2>&1; then
+    echo "changed: share $kind port $port"
+  else
+    echo "NOT SHARED: $kind port $port. If a link is shown above, open it to allow HTTPS in your tailnet, then run: homelab apply"
   fi
 done <<<"$wanted"
 

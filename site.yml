@@ -59,3 +59,9 @@
       check_mode: false
       when: enable_tailscale
       tags: [services, openchamber, tailscale]
+
+    - name: Report what was shared
+      ansible.builtin.debug:
+        msg: "{{ share.stdout_lines }}"
+      when: enable_tailscale and share.stdout | length > 0
+      tags: [services, openchamber, tailscale]
