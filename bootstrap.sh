@@ -99,6 +99,10 @@ ask_about_existing() {
     stop "Docker is installed as a snap, which can't run next to the normal one. Save its data, then: sudo snap remove docker"
   fi
   printf '\nLooking at what is already on this machine. sudo may ask for your password.\n'
+  if { sudo cat /etc/docker/daemon.json || true; systemctl cat docker.service docker.socket || true; } 2>/dev/null |
+    grep -v '^#' | grep 'tcp://' >/dev/null; then
+    stop "Docker takes commands over the network (tcp://). That gives every program here, also an agent, full control. Remove it from /etc/docker/daemon.json or from Docker's systemd settings, and restart Docker."
+  fi
   found=$(find_existing)
   if [ -z "$found" ]; then
     echo "Nothing that the setup affects."
@@ -112,7 +116,7 @@ $found
 
 What the setup does to these:
 - Docker: it replaces Ubuntu's Docker packages with Docker's own and restarts Docker, so containers stop for
-  a while. Images, containers, volumes and your own settings stay. But a port published without
+  a while. Images, containers, volumes and your own settings stay, except log options. But a port published without
   an address, such as "25565:25565", is then only reachable from this machine. To keep it open to your
   network, publish it with this machine's address: "ADDRESS:25565:25565".
 - Firewall: it blocks other devices from the programs listed by port, not from containers. To keep one
@@ -127,15 +131,34 @@ TEXT
   [[ $answer =~ ^[Yy] ]] || stop "you chose not to continue."
 }
 
+# Runs a package command. A fresh Ubuntu installs its own updates first, and only
+# one program can do that at a time, so this waits for its turn.
+install_step() {
+  local output waited=0
+  until output=$(sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l LC_ALL=C "$@" 2>&1); do
+    if ! grep -qE 'lock was locked|Could not get lock|Unable to (lock|acquire)' <<<"$output"; then
+      printf '%s\n\nThis failed: %s\nSolve the error above, then run the setup again.\n' "$output" "$*" >&2
+      exit 1
+    fi
+    if [ "$waited" -ge 1800 ]; then
+      printf '%s\n\nAnother program has been installing software for 30 minutes.\n' "$output" >&2
+      echo "Wait until it is done, or restart the PC. Then run the setup again." >&2
+      exit 1
+    fi
+    [ "$waited" -gt 0 ] || echo "Ubuntu is installing its own updates. Waiting for that, 30 minutes at most."
+    sleep 10
+    waited=$((waited + 10))
+  done
+}
+
 main() {
   check_machine
   ask_about_existing
 
   printf '\nInstalling git and Ansible.\n'
-  sudo env DEBIAN_FRONTEND=noninteractive dpkg --configure -a   # finishes an installation that was cut off
-  sudo apt-get -qq -o DPkg::Lock::Timeout=600 update
-  sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l \
-    apt-get -qq -y -o DPkg::Lock::Timeout=600 install git ansible ca-certificates curl jq >/dev/null
+  install_step dpkg --configure -a   # finishes an installation that was cut off
+  install_step apt-get -qq update
+  install_step apt-get -qq -y install git ansible ca-certificates curl jq
 
   # On a repeated run this shows new commits and asks before it uses them.
   if [ -d "$dir/.git" ]; then
