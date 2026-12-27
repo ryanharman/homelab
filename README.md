@@ -1,5 +1,8 @@
 # homelab
 
+> **Not ready to run on a real PC yet.** A review found ways for the agent account to become root.
+> The fixes are in progress; until this note is gone, use it only on a machine you can throw away.
+
 Turns a PC with Ubuntu into a development server that coding agents work on, and a home server.
 You reach it from a Mac or phone over SSH, as a full remote desktop, and through
 [OpenChamber](https://github.com/openchamber/openchamber) in a browser. Nothing is open to the internet.
