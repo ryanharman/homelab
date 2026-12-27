@@ -43,6 +43,11 @@
       - unzip
       - zip
 
+- name: Install your extra packages
+  ansible.builtin.apt:
+    name: "{{ extra_packages }}"
+  when: extra_packages | length > 0
+
 - name: Set the timezone
   community.general.timezone:
     name: "{{ timezone }}"

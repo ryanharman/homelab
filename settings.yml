@@ -20,6 +20,7 @@ enable_dotfiles: false    # link your dotfiles into the agent account
 # --- System -----------------------------------------------------------------
 timezone: ""              # "" keeps what the Ubuntu installer set, or e.g. Etc/UTC
 auto_reboot: false        # true restarts at 04:00 when a security update needs it
+extra_packages: []        # more Ubuntu packages, for example what a project needs
 swap_file_gb: 4           # created only if the machine has no swap on disk
 
 # --- SSH --------------------------------------------------------------------
