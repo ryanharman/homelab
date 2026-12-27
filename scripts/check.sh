@@ -102,9 +102,9 @@ fi
 
 if [ -x /usr/sbin/gdm3 ]; then
   title "Remote desktop"
-  if ! systemctl is-active --quiet gnome-remote-desktop; then bad "Not running"
-  elif grdctl --system status 2>/dev/null | grep -q 'Username: (empty)'; then you "No password yet: homelab desktop"
-  else ok "Runs on port 3389, for Tailscale devices only"; fi
+  if ! grdctl --system status 2>/dev/null | grep -qE 'Username: (\(hidden\)|[^( ])'; then you "No password yet: homelab desktop"
+  elif ss -Htln 'sport = 3389' | grep -q .; then ok "Runs on port 3389, for Tailscale devices only"
+  else bad "Not answering on port 3389. See: sudo journalctl -u gnome-remote-desktop -n 50"; fi
 fi
 
 title "Home services"
