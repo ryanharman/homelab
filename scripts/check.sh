@@ -97,10 +97,12 @@ case $(as_agent timeout 20 gh auth token 2>/dev/null) in
   github_pat_*) ok "GitHub: a token limited to chosen repositories. Never include this one" ;;
   *) bad "GitHub: this login reaches all your repositories, also this one, which runs as root. See README" ;;
 esac
+docker_tcp=$("$dir/scripts/docker-tcp.sh" 2>/dev/null) || bad "Could not check how Docker takes commands"
+[ -z "$docker_tcp" ] || bad "Agents can become root: Docker takes commands on $(one_line "$docker_tcp")"
 if have docker; then
   if as_agent bash -c 'docker info' >/dev/null 2>&1; then ok "Rootless Docker runs"; else bad "Rootless Docker is not running"; fi
 fi
-if id -nG "$agent" | grep -qwE 'sudo|docker|admin|lxd'; then bad "$agent can become root"; else ok "$agent has no way to become root"; fi
+if id -nG "$agent" | grep -qwE 'sudo|docker|admin|lxd'; then bad "$agent is in a group that can become root"; else ok "$agent is in no group that can become root"; fi
 
 if [ "$port" != 0 ]; then
   title "OpenChamber"

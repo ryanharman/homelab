@@ -1,6 +1,55 @@
 # Two separate Dockers:
 # - the system one, set up here, runs home services and only root can use it
 # - a rootless one runs inside the agent account for project containers (roles/agent)
+- name: Look for ways to control Docker over the network
+  ansible.builtin.command: "{{ playbook_dir }}/scripts/docker-tcp.sh"
+  register: docker_tcp
+  changed_when: false
+  check_mode: false
+
+- name: Refuse a Docker that agents could use to become root
+  ansible.builtin.assert:
+    that: docker_tcp.stdout | length == 0
+    fail_msg: >-
+      Docker takes commands on {{ docker_tcp.stdout_lines | join(', ') }}. That gives every program here,
+      also an agent, full control. Remove it from hosts in /etc/docker/daemon.json, or from Docker's systemd
+      settings (see: systemctl cat docker). Then restart Docker and run homelab apply again.
+
+- name: Create the Docker settings folder
+  ansible.builtin.file:
+    path: /etc/docker
+    state: directory
+    mode: "0755"
+
+- name: Read the Docker settings this machine already has
+  ansible.builtin.slurp:
+    src: /etc/docker/daemon.json
+  register: docker_settings
+  failed_when: false
+
+- name: Look for a Docker that can check settings
+  ansible.builtin.command: which dockerd
+  register: dockerd
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+# Before any package changes. Settings of your own stay, such as another data
+# folder, but not log options: those belong to one log driver, and Docker doesn't
+# start with the wrong ones. If Docker rejects the result, the old file stays.
+- name: Configure Docker
+  vars:
+    existing: "{{ docker_settings.content | default('') | b64decode | default('{}', true) | from_json }}"
+    ours: "{{ lookup('file', playbook_dir ~ '/roles/agent/files/docker-daemon.json') | from_json }}"
+  ansible.builtin.copy:
+    dest: /etc/docker/daemon.json
+    content: |
+      {{ existing | combine(ours, recursive=true) | combine({'log-opts': ours['log-opts']}) | to_nice_json }}
+    validate: "{{ 'dockerd --validate --config-file=%s' if dockerd.rc == 0 else omit }}"
+    backup: true
+    mode: "0644"
+  notify: Restart Docker
+
 # bootstrap.sh warns about this first. Containers, images and volumes stay.
 - name: Remove Ubuntu's own Docker packages, which conflict
   ansible.builtin.apt:
@@ -15,31 +64,6 @@
     components: stable
     signed_by: https://download.docker.com/linux/ubuntu/gpg
   register: repo
-
-- name: Create the Docker settings folder
-  ansible.builtin.file:
-    path: /etc/docker
-    state: directory
-    mode: "0755"
-
-- name: Read the Docker settings this machine already has
-  ansible.builtin.slurp:
-    src: /etc/docker/daemon.json
-  register: docker_settings
-  failed_when: false
-
-# Settings of your own stay, such as another data folder.
-- name: Configure Docker
-  vars:
-    existing: "{{ docker_settings.content | default('') | b64decode | default('{}', true) | from_json }}"
-    ours: "{{ lookup('file', playbook_dir ~ '/roles/agent/files/docker-daemon.json') | from_json }}"
-  ansible.builtin.copy:
-    dest: /etc/docker/daemon.json
-    content: |
-      {{ existing | combine(ours, recursive=true) | to_nice_json }}
-    backup: true
-    mode: "0644"
-  notify: Restart Docker
 
 - name: Install Docker
   ansible.builtin.apt:
