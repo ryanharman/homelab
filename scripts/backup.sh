@@ -79,9 +79,12 @@ check_restore() {
 
 run() {
   load
-  local paths
+  local paths path
   mapfile -t paths < <(list_paths)
-  # A missing service folder is an error: restic exits non-zero for it.
+  # restic only warns about a missing folder, and then backs up nothing for it.
+  for path in "${paths[@]}"; do
+    [ -e "$path" ] || { echo "Missing, so not backed up: $path" >&2; exit 1; }
+  done
   restic backup --host "$(hostname)" --exclude node_modules --exclude .cache --one-file-system "${paths[@]}"
   # shellcheck disable=SC2046
   restic forget --host "$(hostname)" --prune $(state backup_keep)
