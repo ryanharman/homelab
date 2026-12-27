@@ -3,9 +3,8 @@
 
 # --- Accounts ---------------------------------------------------------------
 # Your own account (the one that ran bootstrap.sh) keeps sudo and manages the
-# server. A second account without sudo runs OpenChamber and the coding agents,
-# so an agent can't read service secrets or change the system.
-# Set to "" to use your own account for everything.
+# server. This second account, without sudo, runs OpenChamber and the coding
+# agents, so an agent can't read service secrets or change the system.
 agent_user: agent
 
 # --- What to install (true or false) ----------------------------------------

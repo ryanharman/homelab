@@ -6,7 +6,6 @@
     update_password: on_create
     groups: []
     append: false
-  when: agent != admin_user
 
 - name: Look up the accounts again
   ansible.builtin.getent:
@@ -17,7 +16,7 @@
     path: "{{ item }}"
     state: directory
     mode: "0750"
-  loop: "{{ [admin_home, agent_home] | unique }}"
+  loop: ["{{ admin_home }}", "{{ agent_home }}"]
 
 - name: Create the folder for project checkouts
   ansible.builtin.file:

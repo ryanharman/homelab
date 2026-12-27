@@ -76,7 +76,7 @@ done
 if have docker; then
   if as_agent bash -c 'docker info' >/dev/null 2>&1; then ok "Rootless Docker runs"; else bad "Rootless Docker is not running"; fi
 fi
-if [ "$agent" != "$admin" ] && id -nG "$agent" | grep -qwE 'sudo|docker|admin'; then bad "$agent can become root"; fi
+if id -nG "$agent" | grep -qwE 'sudo|docker|admin|lxd'; then bad "$agent can become root"; else ok "$agent has no way to become root"; fi
 
 if [ "$port" != 0 ]; then
   title "OpenChamber"

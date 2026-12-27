@@ -26,7 +26,7 @@
     owner: "{{ agent }}"
     group: "{{ agent }}"
     mode: "0600"
-  when: admin_keys.stat.exists and agent != admin_user
+  when: admin_keys.stat.exists
 
 - name: Check whether you have logged in with an installed key
   ansible.builtin.command: "{{ playbook_dir }}/scripts/ssh-key-proven.sh {{ admin_user }}"

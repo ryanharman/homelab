@@ -7,7 +7,7 @@
   vars:
     homelab_upgrade: false   # true for "homelab update" and the first run
     in_container: "{{ ansible_facts.virtualization_type in ['lxc', 'container', 'docker', 'podman'] }}"
-    agent: "{{ agent_user or admin_user }}"
+    agent: "{{ agent_user }}"
     agent_home: "{{ getent_passwd[agent][4] | default('/home/' ~ agent) }}"
     agent_uid: "{{ getent_passwd[agent][1] | default('') }}"
     admin_home: "{{ getent_passwd[admin_user][4] }}"
@@ -29,8 +29,8 @@
           - ansible_facts.distribution == 'Ubuntu'
           - ansible_facts.distribution_version in ['24.04', '26.04']
           - ansible_facts.architecture in ['x86_64', 'aarch64']
-          - admin_user not in ['', 'root']
-        fail_msg: Needs Ubuntu 24.04 or 26.04 on x86-64 or arm64, run by a normal user with sudo.
+          - admin_user not in ['', 'root', agent_user]
+        fail_msg: Needs Ubuntu 24.04 or 26.04 on x86-64 or arm64, run by your own user with sudo.
       tags: always
 
     - name: Look up the accounts
