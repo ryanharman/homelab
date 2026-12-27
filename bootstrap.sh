@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Turns a fresh Ubuntu into the homelab server:
 #   1. checks the machine, and stops before changing anything if it can't work
-#   2. installs git and Ansible, and downloads this repository to ~/homelab
-#   3. runs "homelab apply", then walks you through the manual steps
+#   2. if the machine is already in use, lists what this affects and asks first
+#   3. installs git and Ansible, and downloads this repository to ~/homelab
+#   4. runs "homelab apply", then walks you through the manual steps
 # Safe to run again. Run it as your normal user; sudo asks for your password.
 set -euo pipefail
 
@@ -16,7 +17,7 @@ stop() {
 }
 
 check_machine() {
-  local name version arch memory disk gnome ssh
+  local name version arch memory disk gnome ssh encrypted network
   # shellcheck source=/dev/null
   name=$(. /etc/os-release && echo "$PRETTY_NAME")
   # shellcheck source=/dev/null
@@ -26,6 +27,14 @@ check_machine() {
   disk=$(df --output=avail -BG / | tail -1 | tr -dc 0-9)
   gnome=no; [ ! -x /usr/sbin/gdm3 ] || gnome=yes
   ssh=no; [ -z "${SSH_CONNECTION:-}" ] || ssh=yes
+  encrypted=no
+  if lsblk -nro TYPE | grep -x crypt >/dev/null; then
+    encrypted="yes, so every start waits for its passphrase at the keyboard"
+  fi
+  network=cable
+  if [ -d "/sys/class/net/$(ip route show default | sed -n '1s/.* dev \([^ ]*\).*/\1/p')/wireless" ]; then
+    network="Wi-Fi, see \"Before you rely on it\" in the README"
+  fi
 
   cat <<TEXT
 This machine
@@ -35,6 +44,8 @@ This machine
   Free disk      $disk GB
   GNOME desktop  $gnome
   Over SSH       $ssh
+  Encrypted disk $encrypted
+  Network        $network
 TEXT
 
   [ "$(id -u)" -ne 0 ] || stop "run this as your normal user, not as root."
@@ -50,21 +61,89 @@ TEXT
   command -v sudo >/dev/null || stop "sudo is not installed."
 }
 
+# What is already here that the setup would change or block. Prints nothing on a
+# fresh Ubuntu.
+find_existing() {
+  local units ports
+  if command -v docker >/dev/null; then
+    echo "- Docker, with these containers:"
+    sudo docker ps --all --format '    {{.Names}} | {{.Image}} | {{.Status}} | {{.Ports}}' ||
+      echo "    could not list them"
+  fi
+  if sudo test -s /etc/docker/daemon.json; then
+    echo "- Docker settings in /etc/docker/daemon.json"
+  fi
+  units=$(systemctl list-unit-files --type=service --no-legend 'cloudflared*' 'pihole*' '*minecraft*' | awk '{print $1}')
+  if [ -n "$units" ]; then
+    echo "- These services:"
+    echo "    ${units//$'\n'/$'\n    '}"
+  fi
+  # Without this machine's own addresses, SSH, and parts of Ubuntu.
+  ports=$(sudo ss -Hltunp | awk '$5 !~ /^(127\.|\[::1\]|\[?::ffff:127\.|\[fe80:)/ && $5 !~ /%lo:/ {
+      port = $5; sub(/.*:/, "", port)
+      name = "?"; if (match($0, /\(\("[^"]+/)) name = substr($0, RSTART + 3, RLENGTH - 3)
+      if (name !~ /^(sshd|systemd.*|avahi-daemon|NetworkManager|tailscaled|docker-proxy)$/) print port "/" $1, name }' | sort -u)
+  if [ -n "$ports" ]; then
+    echo "- Programs other devices may be using, by port:"
+    echo "    ${ports//$'\n'/$'\n    '}"
+  fi
+  if command -v tailscale >/dev/null && sudo tailscale serve status 2>/dev/null | grep '://' >/dev/null; then
+    echo "- Tailscale already shares something (tailscale serve status)"
+  fi
+}
+
+ask_about_existing() {
+  local found answer
+  [ ! -f /etc/homelab/state.json ] || return 0   # set up before, so you were asked then
+  if command -v snap >/dev/null && snap list docker >/dev/null 2>&1; then
+    stop "Docker is installed as a snap, which can't run next to the normal one. Save its data, then: sudo snap remove docker"
+  fi
+  printf '\nLooking at what is already on this machine. sudo may ask for your password.\n'
+  found=$(find_existing)
+  if [ -z "$found" ]; then
+    echo "Nothing that the setup affects."
+    return
+  fi
+  cat <<TEXT
+
+This machine is already in use. Found:
+
+$found
+
+What the setup does to these:
+- Docker: it replaces Ubuntu's Docker packages with Docker's own and restarts Docker, so containers stop for
+  a while. Images, containers, volumes and your own settings stay. But a port published without
+  an address, such as "25565:25565", is then only reachable from this machine. To keep it open to your
+  network, publish it with this machine's address: "ADDRESS:25565:25565".
+- Firewall: it blocks other devices from the programs listed by port, not from containers. To keep one
+  reachable, first run: sudo ufw allow PORT
+- Tunnels (cloudflared) keep running. What they publish stays open to the internet.
+- Tailscale: OpenChamber takes over HTTPS port 443 on this machine's Tailscale name.
+Back up what matters first. The setup does not do that for you.
+TEXT
+  [ "${HOMELAB_UNATTENDED:-}" != 1 ] || return 0
+  { : </dev/tty; } 2>/dev/null || stop "run this in a terminal, because it has to ask you first."
+  read -rp "Continue? [y/N] " answer </dev/tty
+  [[ $answer =~ ^[Yy] ]] || stop "you chose not to continue."
+}
+
 main() {
   check_machine
+  ask_about_existing
 
-  printf '\nInstalling git and Ansible. sudo may ask for your password.\n'
+  printf '\nInstalling git and Ansible.\n'
+  sudo env DEBIAN_FRONTEND=noninteractive dpkg --configure -a   # finishes an installation that was cut off
   sudo apt-get -qq -o DPkg::Lock::Timeout=600 update
   sudo env DEBIAN_FRONTEND=noninteractive NEEDRESTART_MODE=l \
     apt-get -qq -y -o DPkg::Lock::Timeout=600 install git ansible ca-certificates curl jq >/dev/null
 
+  # On a repeated run this shows new commits and asks before it uses them.
   if [ -d "$dir/.git" ]; then
-    git -C "$dir" pull --ff-only
+    if { : </dev/tty; } 2>/dev/null; then "$dir/homelab" update </dev/tty; else "$dir/homelab" update; fi
   else
     git clone "$repo" "$dir"
+    "$dir/homelab" apply -e '{"homelab_upgrade": true}'
   fi
-
-  "$dir/homelab" apply -e '{"homelab_upgrade": true}'
 
   # With "curl | bash" the input is this script, so ask on the terminal itself.
   if [ "${HOMELAB_UNATTENDED:-}" != 1 ] && { : </dev/tty; } 2>/dev/null; then
